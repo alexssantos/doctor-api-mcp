@@ -575,3 +575,32 @@ test('respeita movimento reduzido e reflui a 320px', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), name).toBe(0)
   }
 })
+
+test('pede a chave quando o servidor exige autenticação', async ({ page }) => {
+  await mockDashboard(page)
+  await page.route('**/api/dashboard/**', async (route) => {
+    if (route.request().headers().authorization === 'Bearer valid-test-key') return route.fallback()
+    await route.fulfill({ status: 401 })
+  })
+  await page.goto('./')
+
+  const key = page.getByLabel('Chave de API')
+  await page.getByRole('button', { name: 'Entrar' }).click()
+  await expect(page.getByText('Digite a chave para continuar.')).toBeVisible()
+  await expect(key).toBeFocused()
+
+  await key.fill('wrong')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('O servidor não aceitou esta chave.')).toBeVisible()
+  await expect(key).toHaveAttribute('aria-invalid', 'true')
+
+  await key.fill('valid-test-key')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: /Saúde consolidada/ })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: /Saúde consolidada/ })).toBeVisible()
+
+  await page.keyboard.press('Control+k')
+  await page.getByRole('option', { name: 'Sair e esquecer a chave' }).click()
+  await expect(key).toBeVisible()
+})

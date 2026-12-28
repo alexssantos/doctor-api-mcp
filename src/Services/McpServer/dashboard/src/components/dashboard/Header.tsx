@@ -61,6 +61,7 @@ export function Header({
   lastUpdated,
   systemStatus,
   hasDataError,
+  isLocked,
   isDark,
   onToggleTheme,
   onRefresh,
@@ -70,12 +71,15 @@ export function Header({
   lastUpdated: number
   systemStatus?: HealthState
   hasDataError: boolean
+  isLocked: boolean
   isDark: boolean
   onToggleTheme: () => void
   onRefresh: () => Promise<boolean>
   onOpenSearch: () => void
 }) {
-  const status = hasDataError
+  const status = isLocked
+    ? ({ label: 'Acesso protegido', variant: 'outline', dot: 'bg-muted-foreground' } as const)
+    : hasDataError
     ? ({ label: 'Dados indisponíveis', variant: 'destructive', dot: 'bg-destructive' } as const)
     : systemStatus
       ? SYSTEM_STATUS[systemStatus]

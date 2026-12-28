@@ -1,6 +1,7 @@
 import { Suspense, lazy, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
+import { AccessGate } from '@/components/dashboard/AccessGate'
 import { AnomaliesPanel } from '@/components/dashboard/AnomaliesPanel'
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel'
 import { CommandMenu } from '@/components/dashboard/CommandMenu'
@@ -17,7 +18,7 @@ import { Stagger, StaggerItem } from '@/components/ui/motion'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { useDarkMode } from '@/hooks/use-dark-mode'
-import { applicationKey, useApplications, useOverview } from '@/lib/api'
+import { applicationKey, forgetApiKey, hasApiKey, isUnauthorized, useApplications, useOverview } from '@/lib/api'
 import { TABS, type TabId } from '@/lib/tabs'
 import { useHashTab } from '@/lib/useHashTab'
 
@@ -44,6 +45,8 @@ function App() {
   const enabledCount = applications.filter((app) => app.enabled).length
   const lastUpdated = Math.max(overviewQuery.dataUpdatedAt, applicationsQuery.dataUpdatedAt)
 
+  const isLocked = isUnauthorized(overviewQuery.error)
+
   const openService = (key: string) => {
     setSelectedKey(key)
     setTab('servico')
@@ -67,6 +70,7 @@ function App() {
         activeTab={tab}
         lastUpdated={lastUpdated}
         systemStatus={overviewQuery.data?.system.healthStatus}
+        isLocked={isLocked}
         hasDataError={overviewQuery.isError || applicationsQuery.isError}
         isDark={isDark}
         onToggleTheme={toggleTheme}
@@ -82,67 +86,89 @@ function App() {
         onRefresh={refresh}
         isDark={isDark}
         onToggleTheme={toggleTheme}
+        onForgetKey={
+          hasApiKey()
+            ? () => {
+                forgetApiKey()
+                void queryClient.resetQueries()
+              }
+            : undefined
+        }
       />
 
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[90rem] px-4 py-5 sm:px-6 lg:px-8">
-        <TabsContent value="visao">
-          <Stagger view="visao" className="flex flex-col gap-4">
-            <SystemOverviewPanel
-              overview={overviewQuery.data}
-              isError={overviewQuery.isError}
-              isRetrying={overviewQuery.isFetching}
-              onRetry={() => overviewQuery.refetch()}
-              onInspect={(service) => inspectService(service.namespace, service.serviceName)}
+        {isLocked && tab !== 'projeto' && (
+          <TabsContent value={tab}>
+            <AccessGate
+              onUnlock={() => {
+                document.getElementById('main')?.focus()
+                void queryClient.resetQueries()
+              }}
             />
-            <QuickLinks links={overviewQuery.data?.links} />
-          </Stagger>
-        </TabsContent>
+          </TabsContent>
+        )}
+        {!isLocked && (
+          <>
+            <TabsContent value="visao">
+              <Stagger view="visao" className="flex flex-col gap-4">
+                <SystemOverviewPanel
+                  overview={overviewQuery.data}
+                  isError={overviewQuery.isError}
+                  isRetrying={overviewQuery.isFetching}
+                  onRetry={() => overviewQuery.refetch()}
+                  onInspect={(service) => inspectService(service.namespace, service.serviceName)}
+                />
+                <QuickLinks links={overviewQuery.data?.links} />
+              </Stagger>
+            </TabsContent>
 
-        <TabsContent value="servico" className="space-y-4">
-          <ServiceSwitcher
-            applications={applications}
-            selectedKey={activeKey}
-            onSelect={setSelectedKey}
-            minutes={minutes}
-            onMinutesChange={setMinutes}
-          />
-          <Stagger view="servico" className="space-y-4">
-            <div className="grid gap-4 xl:grid-cols-2">
-              <StaggerItem><ServiceHealthPanel app={activeApp} minutes={minutes} /></StaggerItem>
-              <StaggerItem><AnomaliesPanel app={activeApp} minutes={minutes} /></StaggerItem>
-            </div>
-            <StaggerItem><DependenciesPanel app={activeApp} minutes={minutes} /></StaggerItem>
-            <StaggerItem><ServiceSpecPanel app={activeApp} /></StaggerItem>
-          </Stagger>
-        </TabsContent>
+            <TabsContent value="servico" className="space-y-4">
+              <ServiceSwitcher
+                applications={applications}
+                selectedKey={activeKey}
+                onSelect={setSelectedKey}
+                minutes={minutes}
+                onMinutesChange={setMinutes}
+              />
+              <Stagger view="servico" className="space-y-4">
+                <div className="grid gap-4 xl:grid-cols-2">
+                  <StaggerItem><ServiceHealthPanel app={activeApp} minutes={minutes} /></StaggerItem>
+                  <StaggerItem><AnomaliesPanel app={activeApp} minutes={minutes} /></StaggerItem>
+                </div>
+                <StaggerItem><DependenciesPanel app={activeApp} minutes={minutes} /></StaggerItem>
+                <StaggerItem><ServiceSpecPanel app={activeApp} /></StaggerItem>
+              </Stagger>
+            </TabsContent>
 
-        <TabsContent value="incidente" className="space-y-4">
-          <ServiceSwitcher
-            applications={applications}
-            selectedKey={activeKey}
-            onSelect={setSelectedKey}
-            minutes={minutes}
-            onMinutesChange={setMinutes}
-          />
-          <Stagger view="incidente" className="grid items-start gap-4 xl:grid-cols-2">
-            {/* On narrow screens the likely cause comes before the raw events. */}
-            <StaggerItem className="xl:order-2"><RootCausePanel app={activeApp} minutes={minutes} /></StaggerItem>
-            <StaggerItem><IncidentTimelinePanel key={activeKey} app={activeApp} minutes={minutes} /></StaggerItem>
-          </Stagger>
-        </TabsContent>
+            <TabsContent value="incidente" className="space-y-4">
+              <ServiceSwitcher
+                applications={applications}
+                selectedKey={activeKey}
+                onSelect={setSelectedKey}
+                minutes={minutes}
+                onMinutesChange={setMinutes}
+              />
+              <Stagger view="incidente" className="grid items-start gap-4 xl:grid-cols-2">
+                {/* On narrow screens the likely cause comes before the raw events. */}
+                <StaggerItem className="xl:order-2"><RootCausePanel app={activeApp} minutes={minutes} /></StaggerItem>
+                <StaggerItem><IncidentTimelinePanel key={activeKey} app={activeApp} minutes={minutes} /></StaggerItem>
+              </Stagger>
+            </TabsContent>
 
-        <TabsContent value="catalogo">
-          <ApplicationsPanel
-            applications={applications}
-            lastScanAt={applicationsQuery.data?.lastScanAt ?? null}
-            isLoading={applicationsQuery.isLoading}
-            isError={applicationsQuery.isError}
-            canManage={applicationsQuery.data?.canManage ?? false}
-            selectedAppKey={activeKey}
-            onSelectApp={openService}
-            onRetry={() => applicationsQuery.refetch()}
-          />
-        </TabsContent>
+            <TabsContent value="catalogo">
+              <ApplicationsPanel
+                applications={applications}
+                lastScanAt={applicationsQuery.data?.lastScanAt ?? null}
+                isLoading={applicationsQuery.isLoading}
+                isError={applicationsQuery.isError}
+                canManage={applicationsQuery.data?.canManage ?? false}
+                selectedAppKey={activeKey}
+                onSelectApp={openService}
+                onRetry={() => applicationsQuery.refetch()}
+              />
+            </TabsContent>
+          </>
+        )}
 
         <TabsContent value="projeto">
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
