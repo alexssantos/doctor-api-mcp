@@ -247,6 +247,8 @@ Em produção, prefira criar um Secret fora do chart e usar `security.authentica
 - `Security__Authentication__ReaderApiKey`
 - `Security__Authentication__AdminApiKey`
 
+Com a autenticação ligada, o dashboard pede uma das chaves ao abrir. A chave reader permite consultar; a admin também permite alterar a indexação e rodar o re-scan. Ela fica guardada só na aba do navegador.
+
 ## Imagem Docker
 
 A imagem do MCP Server é multi-arquitetura (`linux/amd64` e `linux/arm64`):

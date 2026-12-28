@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MotionConfig } from 'motion/react'
+import { isUnauthorized } from '@/lib/api'
 import './index.css'
 import App from './App.tsx'
 import { Toaster } from '@/components/ui/sonner'
@@ -10,9 +11,10 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      refetchInterval: 15_000,
+      // Without a valid key every poll fails the same way until the person enters one.
+      refetchInterval: (query) => (isUnauthorized(query.state.error) ? false : 15_000),
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: (failures, error) => failures < 1 && !isUnauthorized(error),
     },
   },
 })

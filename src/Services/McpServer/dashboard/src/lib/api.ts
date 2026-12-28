@@ -310,30 +310,53 @@ export interface IndexingResponse {
   persisted: boolean
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const response = await fetch(url, { credentials: 'same-origin' })
+const API_BASE = '/api/dashboard'
+
+/** The key lives only as long as the browser tab. */
+const API_KEY_STORAGE = 'mcp-dashboard-api-key'
+
+export const hasApiKey = () => sessionStorage.getItem(API_KEY_STORAGE) !== null
+export const saveApiKey = (key: string) => sessionStorage.setItem(API_KEY_STORAGE, key)
+export const forgetApiKey = () => sessionStorage.removeItem(API_KEY_STORAGE)
+
+export class ApiError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export const isUnauthorized = (error: unknown) => error instanceof ApiError && error.status === 401
+
+async function request<T>(
+  url: string,
+  init: RequestInit = {},
+  apiKey = sessionStorage.getItem(API_KEY_STORAGE),
+): Promise<T> {
+  const headers = new Headers(init.headers)
+  // Bearer rather than the custom header: the server lets that name be configured.
+  if (apiKey) headers.set('Authorization', `Bearer ${apiKey}`)
+  const response = await fetch(url, { ...init, credentials: 'same-origin', headers })
   if (!response.ok) {
     const body = await response.text().catch(() => '')
-    throw new Error(`${response.status} ${response.statusText}: ${body}`)
+    throw new ApiError(response.status, `${response.status} ${response.statusText}: ${body}`)
   }
   return (await response.json()) as T
 }
 
-async function sendJson<T>(url: string, method: 'PUT' | 'POST', body?: unknown): Promise<T> {
-  const response = await fetch(url, {
+const getJson = <T,>(url: string) => request<T>(url)
+
+const sendJson = <T,>(url: string, method: 'PUT' | 'POST', body?: unknown) =>
+  request<T>(url, {
     method,
-    credentials: 'same-origin',
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
-  if (!response.ok) {
-    const text = await response.text().catch(() => '')
-    throw new Error(`${response.status} ${response.statusText}: ${text}`)
-  }
-  return (await response.json()) as T
-}
 
-const API_BASE = '/api/dashboard'
+/** Rejects with an ApiError when the server refuses the key. */
+export const verifyApiKey = (key: string) => request<OverviewResponse>(`${API_BASE}/overview`, {}, key)
 
 function intelligenceUrl(
   app: Pick<DiscoveredApplication, 'name' | 'namespace'>,
