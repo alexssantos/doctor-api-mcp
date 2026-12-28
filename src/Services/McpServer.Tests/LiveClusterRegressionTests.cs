@@ -82,6 +82,27 @@ public sealed class LiveClusterRegressionTests
     }
 
     [Fact]
+    public async Task Cancelled_caller_does_not_cancel_shared_cache_work()
+    {
+        var cache = new ObservabilityCache();
+        var release = new TaskCompletionSource();
+        using var first = new CancellationTokenSource();
+        async Task<int> Factory(CancellationToken token)
+        {
+            await release.Task.WaitAsync(token);
+            return 42;
+        }
+
+        var cancelled = cache.GetOrCreateAsync("k", TimeSpan.FromMinutes(1), Factory, first.Token);
+        var waiting = cache.GetOrCreateAsync("k", TimeSpan.FromMinutes(1), Factory);
+        first.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        release.SetResult();
+
+        Assert.Equal(42, await waiting);
+    }
+
+    [Fact]
     public async Task Validator_falls_back_to_root_when_health_reports_5xx()
     {
         var validator = new ServiceValidator(

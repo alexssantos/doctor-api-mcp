@@ -35,18 +35,25 @@ public sealed class ObservabilityCache : IObservabilityCache
 
         ObservabilityTelemetry.CacheRequests.Add(1, new KeyValuePair<string, object?>("cache.result", "miss"));
         var lazy = _inflight.GetOrAdd(key, _ => new Lazy<Task<object>>(
-            async () => (object)(await factory(cancellationToken))!,
+            () => RunAsync(key, ttl, factory),
             LazyThreadSafetyMode.ExecutionAndPublication));
+        return (T)await lazy.Value.WaitAsync(cancellationToken);
+    }
 
+    // The work is shared, so it must outlive any single caller that gives up:
+    // each caller cancels only its own wait. Providers bound their own runtime.
+    private async Task<object> RunAsync<T>(
+        string key, TimeSpan ttl, Func<CancellationToken, Task<T>> factory)
+    {
         try
         {
-            var value = (T)await lazy.Value.WaitAsync(cancellationToken);
-            _entries[key] = new CacheEntry(value!, DateTimeOffset.UtcNow + ttl);
+            object value = (await factory(CancellationToken.None))!;
+            _entries[key] = new CacheEntry(value, DateTimeOffset.UtcNow + ttl);
             return value;
         }
         finally
         {
-            _inflight.TryRemove(new KeyValuePair<string, Lazy<Task<object>>>(key, lazy));
+            _inflight.TryRemove(key, out _);
         }
     }
 

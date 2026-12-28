@@ -42,16 +42,20 @@ public static class ObservabilitySecurityRegistration
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddFixedWindowLimiter(ObservabilityPolicies.RateLimit, limiter =>
-            {
-                limiter.PermitLimit = limits.RateLimitRequestsPerMinute;
-                limiter.Window = TimeSpan.FromMinutes(1);
-                limiter.QueueLimit = 0;
-                limiter.AutoReplenishment = true;
-            });
+            // Partitioned so one noisy client cannot exhaust everyone else's quota.
+            options.AddPolicy(ObservabilityPolicies.RateLimit,
+                context => System.Threading.RateLimiting.RateLimitPartition.GetFixedWindowLimiter(
+                    ClientKey(context),
+                    _ => new System.Threading.RateLimiting.FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = limits.RateLimitRequestsPerMinute,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0,
+                        AutoReplenishment = true
+                    }));
             options.GlobalLimiter = System.Threading.RateLimiting.PartitionedRateLimiter.Create<HttpContext, string>(
                 context => System.Threading.RateLimiting.RateLimitPartition.GetConcurrencyLimiter(
-                    context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                    ClientKey(context),
                     _ => new System.Threading.RateLimiting.ConcurrencyLimiterOptions
                     {
                         PermitLimit = limits.ConcurrencyLimit,
@@ -62,6 +66,9 @@ public static class ObservabilitySecurityRegistration
         services.AddSingleton<IServiceUrlPolicy, ServiceUrlPolicy>();
         return services;
     }
+
+    private static string ClientKey(HttpContext context) =>
+        context.User.Identity?.Name ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
 }
 
 public sealed class ApiKeyAuthenticationHandler : AuthenticationHandler<AuthenticationSchemeOptions>
