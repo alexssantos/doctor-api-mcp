@@ -37,8 +37,8 @@ public class ExplainApiTool
         List<object>? recentTraces = null;
         try
         {
-            var spans = await jaeger.GetTraceSpansAsync(jaegerServiceName, limit: 10);
-            recentTraces = spans
+            recentTraces = (await TraceSelection.FindRecentAsync(
+                    jaeger, jaegerServiceName, TraceSelection.SearchDepth))
                 .GroupBy(s => s.OperationName)
                 .Select(g => (object)new
                 {
@@ -53,6 +53,15 @@ public class ExplainApiTool
             // Jaeger may not have data yet
         }
 
+        if (app is null && routes.Count == 0 && recentTraces is null or { Count: 0 })
+        {
+            return JsonSerializer.Serialize(new
+            {
+                error = $"Service '{serviceName}' was not found in the catalog, OpenAPI or traces.",
+                hint = "Call list_discovered_applications to see the known services."
+            }, new JsonSerializerOptions { WriteIndented = true });
+        }
+
         var result = new
         {
             service = serviceName,
@@ -63,6 +72,9 @@ public class ExplainApiTool
                 r.Summary,
                 r.OperationId
             }),
+            openApiUnavailable = app is { OpenApi.Validated: false }
+                ? string.Join("; ", app.OpenApi.Failures.DefaultIfEmpty("No valid OpenAPI spec."))
+                : null,
             recentActivity = recentTraces
         };
 
