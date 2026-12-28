@@ -156,29 +156,29 @@ expect_http "raw PromQL remains disabled" "http://127.0.0.1:14000/api/dashboard/
 
 OVERVIEW_BEFORE="$(curl -fsS --max-time 30 http://127.0.0.1:14000/api/dashboard/overview 2>/dev/null || true)"
 curl -fsS --max-time 30 http://127.0.0.1:14000/api/dashboard/overview >/dev/null 2>&1 || true
-if echo "$OVERVIEW_BEFORE" | grep -q '"generatedAt"' &&
-   echo "$OVERVIEW_BEFORE" | grep -q '"system"' &&
-   echo "$OVERVIEW_BEFORE" | grep -q '"sources"'; then
+if grep -q '"generatedAt"' <<<"$OVERVIEW_BEFORE" &&
+   grep -q '"system"' <<<"$OVERVIEW_BEFORE" &&
+   grep -q '"sources"' <<<"$OVERVIEW_BEFORE"; then
   pass "overview preserves generatedAt/system/sources contract"
 else
   fail "overview response contract"
 fi
 
 METRICS="$(curl -fsS --max-time 10 http://127.0.0.1:14000/metrics 2>/dev/null || true)"
-echo "$METRICS" | grep -q 'mcp_observability_cache_requests_total' &&
+grep -q 'mcp_observability_cache_requests_total' <<<"$METRICS" &&
   pass "cache hit/miss telemetry is exposed" || fail "cache telemetry is missing"
-echo "$METRICS" | grep -q 'mcp_observability_provider_calls_total' &&
+grep -q 'mcp_observability_provider_calls_total' <<<"$METRICS" &&
   pass "provider outcome telemetry is exposed" || fail "provider telemetry is missing"
 
 PROM_RULES="$(curl -fsS --max-time 10 http://127.0.0.1:19090/api/v1/rules 2>/dev/null || true)"
-echo "$PROM_RULES" | grep -q 'McpServerUnavailable' &&
+grep -q 'McpServerUnavailable' <<<"$PROM_RULES" &&
   pass "Prometheus MCP alerts are loaded" || fail "Prometheus MCP alerts are not loaded"
-echo "$PROM_RULES" | grep -q 'mcpserver:slo_availability:ratio5m' &&
+grep -q 'mcpserver:slo_availability:ratio5m' <<<"$PROM_RULES" &&
   pass "Prometheus SLO recording rules are loaded" || fail "Prometheus SLO rules are not loaded"
 
 GRAFANA_PASSWORD="$(kubectl get secret grafana-admin-secret -n "$NAMESPACE" -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null || true)"
 GRAFANA_DASHBOARD="$(curl -fsS --max-time 10 -u "admin:${GRAFANA_PASSWORD}" http://127.0.0.1:13000/api/dashboards/uid/mcpserver-observability 2>/dev/null || true)"
-echo "$GRAFANA_DASHBOARD" | grep -q 'MCP Server - Observability Intelligence' &&
+grep -q 'MCP Server - Observability Intelligence' <<<"$GRAFANA_DASHBOARD" &&
   pass "Grafana MCP dashboard is provisioned" || fail "Grafana MCP dashboard is missing"
 
 section "Ingress session affinity and MCP tool surface"
@@ -263,7 +263,7 @@ if $RUN_RESILIENCE; then
   OVERVIEW_AFTER="$(curl -fsS --max-time 30 http://127.0.0.1:14000/api/dashboard/overview 2>/dev/null || true)"
   GENERATED_AFTER="$(echo "$OVERVIEW_AFTER" | grep -o '"generatedAt":"[^"]*"' | head -1 || true)"
   if [[ -n "$GENERATED_AFTER" && "$GENERATED_AFTER" != "$GENERATED_BEFORE" ]] &&
-     echo "$OVERVIEW_AFTER" | grep -q '"sources"'; then
+     grep -q '"sources"' <<<"$OVERVIEW_AFTER"; then
     pass "contract and freshness were preserved across rollout"
   else
     fail "contract/freshness after rollout"
