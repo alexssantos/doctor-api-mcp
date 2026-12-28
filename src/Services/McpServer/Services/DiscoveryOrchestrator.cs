@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Microsoft.Extensions.Options;
 using McpApis.McpServer.Domain.Contracts;
@@ -46,7 +47,7 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
 
     // Successful validations are cached per (app, baseUrl) and refreshed every
     // Discovery:RevalidateSeconds; failures are retried on every scan.
-    private readonly Dictionary<string, (string BaseUrl, DateTimeOffset At, OpenApiInfo Info)> _validationCache =
+    private readonly ConcurrentDictionary<string, (string BaseUrl, DateTimeOffset At, OpenApiInfo Info)> _validationCache =
         new(StringComparer.OrdinalIgnoreCase);
 
     public DiscoveryOrchestrator(
@@ -515,7 +516,7 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                         _validationCache[cacheKey] =
                             (candidate.BaseUrl!, DateTimeOffset.UtcNow, candidate.OpenApi);
                     else
-                        _validationCache.Remove(cacheKey);
+                        _validationCache.TryRemove(cacheKey, out _);
                 }
                 catch (Exception ex)
                 {
@@ -624,8 +625,10 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray() ?? [];
             var hasKubernetes = Deployment is not null || Service is not null;
-            var metricsEnabled = annotations.GetValueOrDefault("mcp-apis/metrics-enabled")
-                ?.Equals("true", StringComparison.OrdinalIgnoreCase) == true;
+            // Opt-out, like logs: the engines query metrics whether or not this is annotated.
+            var metricsEnabled = hasKubernetes &&
+                                 annotations.GetValueOrDefault("mcp-apis/metrics-enabled")
+                                     ?.Equals("false", StringComparison.OrdinalIgnoreCase) != true;
             var logsEnabled = hasKubernetes &&
                               annotations.GetValueOrDefault("mcp-apis/logs-enabled")
                                   ?.Equals("false", StringComparison.OrdinalIgnoreCase) != true;

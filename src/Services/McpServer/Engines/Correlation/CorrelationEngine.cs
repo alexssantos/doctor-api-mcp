@@ -58,7 +58,12 @@ public sealed partial class CorrelationEngine(
 
         AddDeployments(service, deployments.Value ?? [], evidence, events);
         AddAnomalies(service, anomalies.Data, window, events);
-        AddKubernetesEvents(service, kubernetesEvents.Value ?? [], evidence, events);
+        // Rollout events reach both providers; keep the richer deployment entry.
+        var deploymentEventIds = (deployments.Value ?? []).Select(change => change.Id).ToHashSet();
+        AddKubernetesEvents(
+            service,
+            (kubernetesEvents.Value ?? []).Where(item => !deploymentEventIds.Contains($"event:{item.Id}")).ToArray(),
+            evidence, events);
         AddWorkloadState(service, workload, window, evidence, events);
         AddTraces(service, traces.Value ?? [], evidence, events);
         AddLogs(service, logs.Value ?? [], evidence, events);

@@ -22,6 +22,8 @@ namespace McpApis.McpServer.Api;
 /// </summary>
 public static class DashboardEndpoints
 {
+    private const int DefaultGraphDepth = 2;
+
     public static IEndpointRouteBuilder MapDashboardApi(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/dashboard");
@@ -127,7 +129,7 @@ public static class DashboardEndpoints
             string service,
             string? namespaceName,
             int? minutes,
-            int depth,
+            int? depth,
             IServiceIdentityResolver resolver,
             IDependencyEngine engine,
             IOptions<ObservabilityLimitsOptions> limits,
@@ -139,12 +141,13 @@ public static class DashboardEndpoints
             if (!TryWindow(minutes, limits.Value, out var window, out var error))
                 return Results.BadRequest(ObservationEnvelope<DependencyGraph>.Failure(
                     "invalid_window", error!, resolution.Identity));
-            if (depth < 1 || depth > limits.Value.MaxGraphDepth)
+            var graphDepth = depth ?? Math.Min(DefaultGraphDepth, limits.Value.MaxGraphDepth);
+            if (graphDepth < 1 || graphDepth > limits.Value.MaxGraphDepth)
                 return Results.BadRequest(ObservationEnvelope<DependencyGraph>.Failure(
                     "invalid_depth", $"Depth must be between 1 and {limits.Value.MaxGraphDepth}.",
                     resolution.Identity, window));
             var result = await engine.AnalyzeAsync(
-                resolution.Identity!, window, depth, cancellationToken);
+                resolution.Identity!, window, graphDepth, cancellationToken);
             return Results.Ok(ObservationEnvelope<DependencyGraph>.Success(
                 result.Data, resolution.Identity, window,
                 result.Sources, result.Evidence, result.Warnings));
@@ -198,7 +201,7 @@ public static class DashboardEndpoints
             string service,
             string? namespaceName,
             int? minutes,
-            int depth,
+            int? depth,
             IServiceIdentityResolver resolver,
             IRootCauseEngine engine,
             IOptions<ObservabilityLimitsOptions> limits,
@@ -210,13 +213,14 @@ public static class DashboardEndpoints
             if (!TryWindow(minutes, limits.Value, out var window, out var error))
                 return Results.BadRequest(ObservationEnvelope<RootCauseReport>.Failure(
                     "invalid_window", error!, resolution.Identity));
-            if (depth < 1 || depth > limits.Value.MaxGraphDepth)
+            var graphDepth = depth ?? Math.Min(DefaultGraphDepth, limits.Value.MaxGraphDepth);
+            if (graphDepth < 1 || graphDepth > limits.Value.MaxGraphDepth)
                 return Results.BadRequest(ObservationEnvelope<RootCauseReport>.Failure(
                     "invalid_depth", $"Depth must be between 1 and {limits.Value.MaxGraphDepth}.",
                     resolution.Identity, window));
             var result = await engine.AnalyzeAsync(
                 resolution.Identity!, resolution.Application!.Selector,
-                window, depth, cancellationToken);
+                window, graphDepth, cancellationToken);
             return Results.Ok(ObservationEnvelope<RootCauseReport>.Success(
                 result.Data, resolution.Identity, window,
                 result.Sources, result.Evidence, result.Warnings));
@@ -289,6 +293,7 @@ public static class DashboardEndpoints
                 ServiceResolutionStatus.Ambiguous => "ambiguous_service",
                 ServiceResolutionStatus.Disabled => "service_disabled",
                 ServiceResolutionStatus.NamespaceNotAllowed => "namespace_not_allowed",
+                ServiceResolutionStatus.NamespaceRequired => "namespace_required",
                 _ => "unknown_service"
             },
             resolution.Message ?? "Service could not be resolved.",

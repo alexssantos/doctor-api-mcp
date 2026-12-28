@@ -140,8 +140,10 @@ public sealed class PrometheusMetricsProvider(
         var status = options.StatusCodeLabel;
 
         var requestRate = $"sum(rate({count}{{{selector}}}[{range}]))";
+        // Client errors (4xx) are caller behaviour, not a service failure. The
+        // zero fallback separates "traffic without failures" from "no data".
         var errorRate =
-            $"sum(rate({count}{{{selector},{status}=~\"4..|5..\"}}[{range}])) / " +
+            $"(sum(rate({count}{{{selector},{status}=~\"429|5..\"}}[{range}])) or {requestRate} * 0) / " +
             $"clamp_min({requestRate}, 0.000000001)";
         var p95 = $"histogram_quantile(0.95, sum by (le) (rate({bucket}{{{selector}}}[{range}]))) * 1000";
 

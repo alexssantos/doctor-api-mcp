@@ -19,6 +19,26 @@ namespace McpApis.McpServer.Tests;
 /// <summary>Defects first seen against a real cluster rather than fixtures.</summary>
 public sealed class LiveClusterRegressionTests
 {
+    private static readonly ServiceIdentity Service = new(
+        "orders", "shop", "orders", "orders", "Orders", "orders", ["orders"]);
+
+    [Fact]
+    public async Task Error_rate_ignores_client_errors_and_is_zero_without_failures()
+    {
+        var collector = new RecordingPrometheus();
+        var provider = new PrometheusMetricsProvider(
+            collector, Options.Create(new MetricsTemplateOptions()),
+            Options.Create(new ObservabilityLimitsOptions()),
+            NullLogger<PrometheusMetricsProvider>.Instance);
+
+        await provider.GetRedMetricsAsync(
+            Service, TimeWindow.EndingAt(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(15)));
+
+        var query = Assert.Single(collector.Queries, q => q.Contains("5.."));
+        Assert.DoesNotContain("4..", query);
+        Assert.Contains(" or sum(rate(", query);
+    }
+
     [Fact]
     public async Task Jaeger_null_data_means_empty()
     {
@@ -27,6 +47,38 @@ public sealed class LiveClusterRegressionTests
         Assert.Empty(await jaeger.GetServicesAsync());
         Assert.Empty(await jaeger.GetTraceSpansAsync("Orders"));
         Assert.Equal(0, (await jaeger.GetTracesAsync("Orders")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Stack_frames_are_not_error_patterns()
+    {
+        var ns = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1_000_000;
+        string[] lines =
+        [
+            "Unhandled exception. System.InvalidOperationException: transient failure",
+            " ---> System.Net.Sockets.SocketException: Name or service not known",
+            "   at Npgsql.NpgsqlConnector.Open(NpgsqlTimeout timeout)",
+            "   --- End of inner exception stack trace ---"
+        ];
+        var payload = JsonSerializer.Serialize(new
+        {
+            status = "success",
+            data = new
+            {
+                resultType = "streams",
+                result = new[] { new { stream = new { pod = "orders-1" }, values = lines.Select(l => new[] { ns.ToString(), l }) } }
+            }
+        });
+        var client = Client(_ => (HttpStatusCode.OK, payload));
+        var provider = new LokiLogsProvider(
+            client, Options.Create(new ObservabilityLimitsOptions()),
+            Options.Create(new ObservabilityFeatureOptions()), NullLogger<LokiLogsProvider>.Instance);
+
+        var result = await provider.GetErrorPatternsAsync(
+            Service, TimeWindow.EndingAt(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(15)), 20);
+
+        Assert.Equal(2, result.Value!.Count);
+        Assert.DoesNotContain(result.Value, p => p.Message.TrimStart().StartsWith("at "));
     }
 
     [Fact]
@@ -123,5 +175,23 @@ public sealed class LiveClusterRegressionTests
             error = string.Empty;
             return true;
         }
+    }
+
+    private sealed class RecordingPrometheus : IPrometheusCollector
+    {
+        public List<string> Queries { get; } = [];
+
+        public Task<JsonElement> QueryAsync(string query, CancellationToken cancellationToken = default)
+        {
+            lock (Queries) Queries.Add(query);
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { status = "success", data = new { result = Array.Empty<object>() } }));
+        }
+
+        public Task<JsonElement> QueryRangeAsync(
+            string query, DateTimeOffset start, DateTimeOffset end, string step,
+            CancellationToken cancellationToken = default) => QueryAsync(query, cancellationToken);
+
+        public Task<JsonElement> GetTargetsAsync(CancellationToken cancellationToken = default) =>
+            QueryAsync("targets", cancellationToken);
     }
 }

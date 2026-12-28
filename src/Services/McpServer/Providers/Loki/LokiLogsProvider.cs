@@ -181,6 +181,10 @@ public sealed partial class LokiLogsProvider(
                     continue;
                 var timestamp = ParseTimestamp(item[0].GetString());
                 var raw = item[1].GetString() ?? string.Empty;
+                // Collectors ship one entry per line; a stack frame is a detail of
+                // the exception above it, not an error pattern of its own.
+                if (StackFrameRegex().IsMatch(raw))
+                    continue;
                 var parsed = ParseLine(raw);
                 var fingerprint = Fingerprint(parsed.Message);
                 if (!groups.TryGetValue(fingerprint, out var group))
@@ -327,6 +331,9 @@ public sealed partial class LokiLogsProvider(
 
     [GeneratedRegex("(?i)\\b(?:[0-9a-f]{8}-[0-9a-f-]{27,}|[0-9a-f]{16,64}|\\d+(?:\\.\\d+)?)\\b")]
     private static partial Regex VolatileValueRegex();
+
+    [GeneratedRegex("^\\s+at \\S|^\\s*--- End of ")]
+    private static partial Regex StackFrameRegex();
 
     [GeneratedRegex("\\s+")]
     private static partial Regex WhitespaceRegex();
