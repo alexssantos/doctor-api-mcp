@@ -165,12 +165,15 @@ public sealed class ClusterRequirementsValidator(
         if (options.StateStorage == ClusterStateStorage.ConfigMap)
         {
             var stateName = configuration["Discovery:StateConfigMap"] ?? "mcpserver-state";
+            var stateNamespace = configuration["Discovery:StateNamespace"] is { Length: > 0 } value
+                ? value
+                : configuredNamespace;
             await AddAccess("state-configmap-get", "get", "", "configmaps",
-                configuredNamespace, stateName);
+                stateNamespace, stateName);
             await AddAccess("state-configmap-update", "update", "", "configmaps",
-                configuredNamespace, stateName);
+                stateNamespace, stateName);
             await AddAccess("state-configmap-patch", "patch", "", "configmaps",
-                configuredNamespace, stateName);
+                stateNamespace, stateName);
         }
 
         return Build(options, checks);

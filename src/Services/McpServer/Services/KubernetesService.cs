@@ -7,11 +7,15 @@ namespace McpApis.McpServer.Services;
 public class KubernetesService : IKubernetesCollector
 {
     private readonly string _namespace;
+    private readonly string _stateNamespace;
     private readonly Kubernetes _client;
 
-    public KubernetesService(string namespaceName)
+    /// <param name="namespaceName">Namespace whose workloads are observed.</param>
+    /// <param name="stateNamespace">Namespace the server runs in, which holds its state ConfigMap.</param>
+    public KubernetesService(string namespaceName, string? stateNamespace = null)
     {
         _namespace = namespaceName;
+        _stateNamespace = string.IsNullOrWhiteSpace(stateNamespace) ? namespaceName : stateNamespace;
         var config = KubernetesClientConfiguration.InClusterConfig();
         _client = new Kubernetes(config);
     }
@@ -364,7 +368,7 @@ public class KubernetesService : IKubernetesCollector
         try
         {
             var cm = await _client.ReadNamespacedConfigMapAsync(
-                name, _namespace, cancellationToken: cancellationToken);
+                name, _stateNamespace, cancellationToken: cancellationToken);
             return cm.Data is null
                 ? new Dictionary<string, string>()
                 : new Dictionary<string, string>(cm.Data);
@@ -385,12 +389,12 @@ public class KubernetesService : IKubernetesCollector
         for (var attempt = 1; ; attempt++)
         {
             var cm = await _client.ReadNamespacedConfigMapAsync(
-                name, _namespace, cancellationToken: cancellationToken);
+                name, _stateNamespace, cancellationToken: cancellationToken);
             cm.Data = data;
             try
             {
                 await _client.ReplaceNamespacedConfigMapAsync(
-                    cm, name, _namespace, cancellationToken: cancellationToken);
+                    cm, name, _stateNamespace, cancellationToken: cancellationToken);
                 return;
             }
             catch (k8s.Autorest.HttpOperationException ex)
