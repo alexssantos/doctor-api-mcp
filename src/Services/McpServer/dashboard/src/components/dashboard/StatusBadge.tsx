@@ -1,4 +1,5 @@
-import { AlertTriangle, CheckCircle2, CircleHelp, Info, ShieldAlert, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleHelp, Info, ShieldAlert, XCircle, type LucideIcon } from 'lucide-react'
+import type { ComponentProps } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import type {
@@ -9,13 +10,9 @@ import type {
   SourceAvailability,
 } from '@/lib/api'
 
-export function HealthStatusBadge({ status }: { status: HealthState }) {
-  const meta = {
-    healthy: { label: 'Saudável', variant: 'success' as const, icon: CheckCircle2 },
-    degraded: { label: 'Degradado', variant: 'warning' as const, icon: AlertTriangle },
-    critical: { label: 'Crítico', variant: 'destructive' as const, icon: XCircle },
-    unknown: { label: 'Desconhecido', variant: 'outline' as const, icon: CircleHelp },
-  }[status]
+type Meta = { label: string; variant: ComponentProps<typeof Badge>['variant']; icon: LucideIcon }
+
+function StatusBadge({ meta }: { meta: Meta }) {
   const Icon = meta.icon
   return (
     <Badge variant={meta.variant}>
@@ -25,62 +22,39 @@ export function HealthStatusBadge({ status }: { status: HealthState }) {
   )
 }
 
-export function ExecutionStatusBadge({ status }: { status: ExecutionStatus }) {
-  const meta = {
-    complete: { label: 'Completo', variant: 'success' as const, icon: CheckCircle2 },
-    partial: { label: 'Parcial', variant: 'warning' as const, icon: AlertTriangle },
-    unavailable: { label: 'Indisponível', variant: 'destructive' as const, icon: XCircle },
-  }[status]
-  const Icon = meta.icon
-  return (
-    <Badge variant={meta.variant}>
-      <Icon aria-hidden="true" />
-      {meta.label}
-    </Badge>
-  )
+const HEALTH: Record<HealthState, Meta> = {
+  healthy: { label: 'Saudável', variant: 'success', icon: CheckCircle2 },
+  degraded: { label: 'Degradado', variant: 'warning', icon: AlertTriangle },
+  critical: { label: 'Crítico', variant: 'destructive', icon: XCircle },
+  unknown: { label: 'Desconhecido', variant: 'outline', icon: CircleHelp },
+}
+const EXECUTION: Record<ExecutionStatus, Meta> = {
+  complete: { label: 'Completo', variant: 'success', icon: CheckCircle2 },
+  partial: { label: 'Parcial', variant: 'warning', icon: AlertTriangle },
+  unavailable: { label: 'Indisponível', variant: 'destructive', icon: XCircle },
+}
+const SEVERITY: Record<FindingSeverity, Meta> = {
+  info: { label: 'Info', variant: 'outline', icon: Info },
+  warning: { label: 'Atenção', variant: 'warning', icon: AlertTriangle },
+  critical: { label: 'Crítico', variant: 'destructive', icon: ShieldAlert },
+}
+const AVAILABILITY: Record<SourceAvailability, Meta> = {
+  available: { label: 'Disponível', variant: 'success', icon: CheckCircle2 },
+  stale: { label: 'Desatualizada', variant: 'warning', icon: AlertTriangle },
+  unavailable: { label: 'Indisponível', variant: 'outline', icon: XCircle },
+}
+const CONCLUSION: Record<AnalysisConclusion, Meta> = {
+  detected: { label: 'Detectado', variant: 'warning', icon: AlertTriangle },
+  notDetected: { label: 'Não detectado', variant: 'success', icon: CheckCircle2 },
+  inconclusive: { label: 'Inconclusivo', variant: 'outline', icon: CircleHelp },
 }
 
-export function SeverityBadge({ severity }: { severity: FindingSeverity }) {
-  const meta = {
-    info: { label: 'Info', variant: 'outline' as const, icon: Info },
-    warning: { label: 'Atenção', variant: 'warning' as const, icon: AlertTriangle },
-    critical: { label: 'Crítico', variant: 'destructive' as const, icon: ShieldAlert },
-  }[severity]
-  const Icon = meta.icon
-  return (
-    <Badge variant={meta.variant}>
-      <Icon aria-hidden="true" />
-      {meta.label}
-    </Badge>
-  )
-}
-
-export function AvailabilityBadge({ availability }: { availability: SourceAvailability }) {
-  const meta = {
-    available: { label: 'Disponível', variant: 'success' as const, icon: CheckCircle2 },
-    stale: { label: 'Desatualizada', variant: 'warning' as const, icon: AlertTriangle },
-    unavailable: { label: 'Indisponível', variant: 'outline' as const, icon: XCircle },
-  }[availability]
-  const Icon = meta.icon
-  return (
-    <Badge variant={meta.variant}>
-      <Icon aria-hidden="true" />
-      {meta.label}
-    </Badge>
-  )
-}
-
-export function ConclusionBadge({ conclusion }: { conclusion: AnalysisConclusion }) {
-  const meta = {
-    detected: { label: 'Detectado', variant: 'warning' as const, icon: AlertTriangle },
-    notDetected: { label: 'Não detectado', variant: 'success' as const, icon: CheckCircle2 },
-    inconclusive: { label: 'Inconclusivo', variant: 'outline' as const, icon: CircleHelp },
-  }[conclusion]
-  const Icon = meta.icon
-  return (
-    <Badge variant={meta.variant}>
-      <Icon aria-hidden="true" />
-      {meta.label}
-    </Badge>
-  )
-}
+export const HealthStatusBadge = ({ status }: { status: HealthState }) => <StatusBadge meta={HEALTH[status]} />
+export const ExecutionStatusBadge = ({ status }: { status: ExecutionStatus }) => <StatusBadge meta={EXECUTION[status]} />
+export const SeverityBadge = ({ severity }: { severity: FindingSeverity }) => <StatusBadge meta={SEVERITY[severity]} />
+export const AvailabilityBadge = ({ availability }: { availability: SourceAvailability }) => (
+  <StatusBadge meta={AVAILABILITY[availability]} />
+)
+export const ConclusionBadge = ({ conclusion }: { conclusion: AnalysisConclusion }) => (
+  <StatusBadge meta={CONCLUSION[conclusion]} />
+)

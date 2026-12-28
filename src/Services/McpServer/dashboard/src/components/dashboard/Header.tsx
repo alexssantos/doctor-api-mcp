@@ -1,105 +1,128 @@
-import { Activity, Boxes, BrainCircuit, LayoutDashboard, Microscope, Moon, RefreshCw, Sparkles, Sun } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Activity, Check, Moon, RefreshCw, Sun, TriangleAlert } from 'lucide-react'
+import { motion } from 'motion/react'
 
-import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { IconSwap } from '@/components/ui/motion'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useDarkMode } from '@/hooks/use-dark-mode'
-import { TABS, type TabId } from '@/lib/tabs'
-import { cn } from '@/lib/utils'
 import type { HealthState } from '@/lib/api'
+import { TAB_META, TABS, type TabId } from '@/lib/tabs'
+import { cn } from '@/lib/utils'
 
-const TAB_META: Record<TabId, { label: string; icon: typeof Activity }> = {
-  visao: { label: 'Visão geral', icon: LayoutDashboard },
-  servico: { label: 'Serviço', icon: Microscope },
-  incidente: { label: 'Incidente', icon: BrainCircuit },
-  catalogo: { label: 'Catálogo', icon: Boxes },
-  projeto: { label: 'Projeto', icon: Sparkles },
-}
+const SYSTEM_STATUS = {
+  healthy: { label: 'Sistema operacional', variant: 'success', dot: 'bg-success' },
+  degraded: { label: 'Sistema degradado', variant: 'warning', dot: 'bg-warning' },
+  critical: { label: 'Sistema crítico', variant: 'destructive', dot: 'bg-destructive' },
+  unknown: { label: 'Cobertura desconhecida', variant: 'outline', dot: 'bg-muted-foreground' },
+} as const
 
-function formatTime(ts?: number) {
-  if (!ts) return '—'
-  return new Date(ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+type RefreshState = 'idle' | 'pending' | 'done' | 'failed'
+
+function RefreshButton({ onRefresh }: { onRefresh: () => Promise<boolean> }) {
+  const [state, setState] = useState<RefreshState>('idle')
+
+  useEffect(() => {
+    if (state !== 'done' && state !== 'failed') return
+    const timer = setTimeout(() => setState('idle'), 1600)
+    return () => clearTimeout(timer)
+  }, [state])
+
+  const refresh = async () => {
+    if (state === 'pending') return
+    setState('pending')
+    setState((await onRefresh()) ? 'done' : 'failed')
+  }
+
+  return (
+    <>
+      <Button variant="outline" size="icon" onClick={refresh} aria-label="Atualizar dados" aria-disabled={state === 'pending'}>
+        <IconSwap id={state === 'done' || state === 'failed' ? state : 'refresh'}>
+          {state === 'done' ? (
+            <Check className="size-4 text-success-fg" />
+          ) : state === 'failed' ? (
+            <TriangleAlert className="size-4 text-destructive-fg" />
+          ) : (
+            <RefreshCw className={cn('size-4', state === 'pending' && 'animate-spin')} />
+          )}
+        </IconSwap>
+      </Button>
+      {/* Only a refresh the person asked for is announced, not the 15s polling. */}
+      <span role="status" className="sr-only">
+        {state === 'done' ? 'Dados atualizados' : state === 'failed' ? 'Falha ao atualizar os dados' : ''}
+      </span>
+    </>
+  )
 }
 
 export function Header({
+  activeTab,
   lastUpdated,
-  isFetching,
   systemStatus,
   hasDataError,
+  isDark,
+  onToggleTheme,
   onRefresh,
 }: {
-  lastUpdated?: number
-  isFetching: boolean
+  activeTab: TabId
+  lastUpdated: number
   systemStatus?: HealthState
   hasDataError: boolean
-  onRefresh: () => void
+  isDark: boolean
+  onToggleTheme: () => void
+  onRefresh: () => Promise<boolean>
 }) {
-  const { isDark, toggle } = useDarkMode()
-  const statusMeta = hasDataError
-    ? { label: 'Dados indisponíveis', variant: 'destructive' as const, dot: 'bg-destructive' }
-    : systemStatus == null
-      ? { label: 'Coletando dados', variant: 'outline' as const, dot: 'bg-muted-foreground' }
-      : systemStatus === 'critical'
-      ? { label: 'Sistema crítico', variant: 'destructive' as const, dot: 'bg-destructive' }
-      : systemStatus === 'degraded'
-        ? { label: 'Sistema degradado', variant: 'warning' as const, dot: 'bg-warning' }
-        : systemStatus === 'unknown'
-          ? { label: 'Cobertura desconhecida', variant: 'outline' as const, dot: 'bg-muted-foreground' }
-          : { label: 'Sistema operacional', variant: 'success' as const, dot: 'bg-success' }
+  const status = hasDataError
+    ? ({ label: 'Dados indisponíveis', variant: 'destructive', dot: 'bg-destructive' } as const)
+    : systemStatus
+      ? SYSTEM_STATUS[systemStatus]
+      : ({ label: 'Coletando dados', variant: 'outline', dot: 'bg-muted-foreground' } as const)
+
+  // Keeps the current tab visible in the scrollable strip on narrow screens.
+  useEffect(() => {
+    document.querySelector('[data-slot=tabs-trigger][data-state=active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeTab])
 
   return (
-    <header className="sticky top-0 z-[var(--z-sticky)] border-b border-border bg-background/85 backdrop-blur supports-[backdrop-filter]:bg-background/70">
-      <div className="mx-auto flex max-w-[90rem] items-center justify-between gap-4 px-4 pt-3 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <Activity className="size-5" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="truncate text-base font-semibold leading-tight">mcp-apis</h1>
-            <p className="hidden text-xs text-muted-foreground sm:block">
-              Inteligência operacional orientada por evidências
-            </p>
-          </div>
+    <header className="sticky top-0 z-[var(--z-sticky)] border-b bg-background/85 backdrop-blur">
+      <div className="mx-auto flex max-w-[90rem] items-center gap-3 px-4 pt-3 sm:px-6 lg:px-8">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <Activity className="size-5" aria-hidden="true" />
         </div>
+        <h1 className="truncate text-base font-semibold">mcp-apis</h1>
+        <Badge variant={status.variant} className="hidden sm:inline-flex">
+          <span className={cn('size-1.5 rounded-full', status.dot)} aria-hidden="true" />
+          {status.label}
+        </Badge>
 
-        <div className="flex items-center gap-2">
-          <Badge variant={statusMeta.variant} className="hidden sm:inline-flex">
-            <span className={cn('size-1.5 rounded-full', statusMeta.dot)} />
-            {statusMeta.label}
-          </Badge>
-
-          {/* Announced politely so screen readers hear the 15s refresh without interruption. */}
-          <span className="hidden text-xs text-muted-foreground tabular md:inline" aria-live="polite">
-            Atualizado às {formatTime(lastUpdated)}
+        <div className="ml-auto flex items-center gap-2">
+          <span className="hidden text-xs text-muted-foreground tabular lg:inline">
+            {lastUpdated > 0 && `Atualizado às ${new Date(lastUpdated).toLocaleTimeString('pt-BR')}`}
           </span>
-
-          <Button variant="outline" size="icon" onClick={onRefresh} aria-label="Atualizar dados">
-            <RefreshCw className={cn('size-4', isFetching && 'animate-spin')} />
-          </Button>
-
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={toggle}
-            aria-label={isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro'}
-          >
-            {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+          <RefreshButton onRefresh={onRefresh} />
+          <Button variant="outline" size="icon" onClick={onToggleTheme} aria-label={isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro'}>
+            <IconSwap id={isDark ? 'sun' : 'moon'}>
+              {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </IconSwap>
           </Button>
         </div>
       </div>
 
-      {/* Primary navigation stays pinned so it is reachable from any scroll depth. */}
-      <nav className="mx-auto max-w-[90rem] px-4 pb-2 pt-2 sm:px-6 lg:px-8" aria-label="Seções do dashboard">
-        <TabsList className="w-full justify-start overflow-x-auto scrollbar-thin sm:w-auto">
+      <nav className="mx-auto max-w-[90rem] px-4 sm:px-6 lg:px-8" aria-label="Seções do dashboard">
+        <TabsList variant="line" className="scrollbar-none h-auto! w-full justify-start gap-1 overflow-x-auto p-0">
           {TABS.map((id) => {
             const { label, icon: Icon } = TAB_META[id]
             return (
-              // Equal widths while the bar is full-width on mobile; natural
-              // widths once it shrinks to fit, where flex-basis:0 would make
-              // the browser resolve trigger widths inconsistently.
-              <TabsTrigger key={id} value={id} className="flex-none">
+              <TabsTrigger key={id} value={id} className="h-11 flex-none px-3 after:hidden">
                 <Icon aria-hidden="true" />
                 {label}
+                {activeTab === id && (
+                  <motion.span
+                    layoutId="active-tab"
+                    className="absolute inset-x-2 bottom-0 h-0.5 rounded-full bg-primary"
+                    transition={{ type: 'spring', duration: 0.3, bounce: 0 }}
+                  />
+                )}
               </TabsTrigger>
             )
           })}

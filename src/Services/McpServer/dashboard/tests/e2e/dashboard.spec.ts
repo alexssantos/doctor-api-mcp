@@ -528,3 +528,16 @@ test('mantém navegação por teclado, tema escuro, touch targets e layout móve
 
   expect(runtimeErrors).toEqual([])
 })
+
+test('respeita movimento reduzido e reflui a 320px', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 320, height: 700 })
+  await mockDashboard(page)
+  await page.goto('./')
+  for (const name of ['Visão geral', 'Serviço', 'Incidente', 'Catálogo']) {
+    await page.getByRole('tab', { name }).click()
+    await expect(page.getByRole('tabpanel')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), name).toBe(0)
+  }
+})
