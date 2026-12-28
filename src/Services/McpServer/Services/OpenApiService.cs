@@ -6,6 +6,9 @@ namespace McpApis.McpServer.Services;
 
 public class OpenApiService : IOpenApiCollector
 {
+    private static readonly HashSet<string> HttpMethods = new(StringComparer.OrdinalIgnoreCase)
+        { "get", "post", "put", "patch", "delete", "head", "options", "trace" };
+
     private readonly IServiceRegistry _registry;
     private readonly IApplicationCatalog _catalog;
     private readonly HttpClient _http;
@@ -99,15 +102,35 @@ public class OpenApiService : IOpenApiCollector
         var spec = namespaceName is null
             ? await GetOpenApiSpecAsync(serviceName, cancellationToken)
             : await GetOpenApiSpecAsync(serviceName, namespaceName, cancellationToken);
-        var doc = JsonDocument.Parse(spec);
         var routes = new List<RouteInfo>();
 
-        if (doc.RootElement.TryGetProperty("paths", out var paths))
+        // Unknown, disabled or non-indexable services yield a plain-text hint
+        // instead of a spec; callers still need the trace-based part of the answer.
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(spec);
+        }
+        catch (JsonException)
+        {
+            return routes;
+        }
+
+        using var document = doc;
+        if (document.RootElement.ValueKind == JsonValueKind.Object &&
+            document.RootElement.TryGetProperty("paths", out var paths) &&
+            paths.ValueKind == JsonValueKind.Object)
         {
             foreach (var path in paths.EnumerateObject())
             {
+                if (path.Value.ValueKind != JsonValueKind.Object)
+                    continue;
                 foreach (var method in path.Value.EnumerateObject())
                 {
+                    // Path items also hold "parameters", "summary", "servers"...
+                    if (!HttpMethods.Contains(method.Name) ||
+                        method.Value.ValueKind != JsonValueKind.Object)
+                        continue;
                     var summary = method.Value.TryGetProperty("summary", out var s)
                         ? s.GetString() ?? ""
                         : "";

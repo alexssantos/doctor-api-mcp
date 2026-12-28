@@ -67,6 +67,7 @@ public class ServiceValidator : IServiceValidator
         List<string> failures,
         CancellationToken cancellationToken)
     {
+        var errors = new List<string>();
         foreach (var path in new[] { "/health", "/" })
         {
             try
@@ -75,8 +76,7 @@ public class ServiceValidator : IServiceValidator
                 if ((int)response.StatusCode < 500)
                     return true;
 
-                failures.Add($"Service returned HTTP {(int)response.StatusCode} on {path}");
-                return false;
+                errors.Add($"Service returned HTTP {(int)response.StatusCode} on {path}");
             }
             catch (Exception ex) when (ex is not OperationCanceledException && path == "/health")
             {
@@ -84,11 +84,11 @@ public class ServiceValidator : IServiceValidator
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                failures.Add($"Service unreachable: {ex.Message}");
-                return false;
+                errors.Add($"Service unreachable: {ex.Message}");
             }
         }
 
+        failures.AddRange(errors);
         return false;
     }
 
@@ -128,7 +128,7 @@ public class ServiceValidator : IServiceValidator
     {
         try
         {
-            var doc = JsonDocument.Parse(spec);
+            using var doc = JsonDocument.Parse(spec);
             if (!doc.RootElement.TryGetProperty("paths", out var paths)
                 || !paths.EnumerateObject().Any())
             {
