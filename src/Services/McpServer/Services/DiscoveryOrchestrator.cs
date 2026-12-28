@@ -28,7 +28,7 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
     private static readonly string[] DefaultExcludeApps =
         ["mcpserver", "jaeger", "prometheus", "grafana", "loki", "promtail",
          "postgres-preco", "postgres-produto", "kubernetes"];
-    private static readonly string[] DefaultExcludeOtelServices = ["jaeger-query", "McpServer"];
+    private static readonly string[] DefaultExcludeOtelServices = ["jaeger-query", "jaeger-all-in-one", "McpServer"];
 
     private readonly IConfiguration _config;
     private readonly IKubernetesCollector _k8s;

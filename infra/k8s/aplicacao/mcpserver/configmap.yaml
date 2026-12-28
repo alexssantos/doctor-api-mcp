@@ -70,6 +70,7 @@ data:
   # OTel service names ignored by discovery
   Discovery__ExcludeOtelServices__0: "jaeger-query"
   Discovery__ExcludeOtelServices__1: "McpServer"
+  Discovery__ExcludeOtelServices__2: "jaeger-all-in-one"
   # Dashboard quick-links -- browser-facing URLs (via k3d Traefik on host port 8080)
   Dashboard__Links__Jaeger: "http://jaeger.local:8080"
   Dashboard__Links__Prometheus: "http://prometheus.local:8080"

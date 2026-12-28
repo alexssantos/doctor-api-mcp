@@ -142,6 +142,7 @@ discovery:
     - kubernetes
   excludeOtelServices:
     - jaeger-query
+    - jaeger-all-in-one
     - McpServer
 
 observability:

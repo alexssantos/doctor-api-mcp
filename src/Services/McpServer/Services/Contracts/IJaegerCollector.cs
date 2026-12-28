@@ -3,6 +3,7 @@ namespace McpApis.McpServer.Services.Contracts;
 public interface IJaegerCollector
 {
     Task<List<string>> GetServicesAsync(CancellationToken cancellationToken = default);
+    Task<List<string>> GetOperationsAsync(string service, CancellationToken cancellationToken = default);
     Task<System.Text.Json.JsonElement> GetTracesAsync(
         string service,
         int limit = 20,

@@ -16,10 +16,18 @@ public class JaegerService : IJaegerCollector
     public async Task<List<string>> GetServicesAsync(CancellationToken cancellationToken = default)
     {
         var response = await _http.GetFromJsonAsync<JsonElement>("/api/services", cancellationToken);
-        return response.GetProperty("data").EnumerateArray()
+        return Data(response)
             .Select(s => s.GetString()!)
-            .Where(s => s != "jaeger-query")
+            .Where(s => s is not ("jaeger-query" or "jaeger-all-in-one"))
             .ToList();
+    }
+
+    public async Task<List<string>> GetOperationsAsync(
+        string service, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetFromJsonAsync<JsonElement>(
+            $"/api/services/{Uri.EscapeDataString(service)}/operations", cancellationToken);
+        return Data(response).Select(operation => operation.GetString()!).ToList();
     }
 
     public async Task<JsonElement> GetTracesAsync(
@@ -31,7 +39,9 @@ public class JaegerService : IJaegerCollector
     {
         var response = await _http.GetFromJsonAsync<JsonElement>(
             BuildTraceUrl(service, null, limit, start, end), cancellationToken);
-        return response.GetProperty("data");
+        return response.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array
+            ? data
+            : JsonSerializer.SerializeToElement(Array.Empty<object>());
     }
 
     public async Task<JsonElement> GetDependenciesAsync(
@@ -57,7 +67,7 @@ public class JaegerService : IJaegerCollector
             BuildTraceUrl(service, operation, limit, start, end), cancellationToken);
         var spans = new List<TraceSpan>();
 
-        foreach (var trace in response.GetProperty("data").EnumerateArray())
+        foreach (var trace in Data(response))
         {
             foreach (var span in trace.GetProperty("spans").EnumerateArray())
             {
@@ -119,6 +129,12 @@ public class JaegerService : IJaegerCollector
 
         return spans;
     }
+
+    // Jaeger answers "data": null, not [], until it has received the first span.
+    private static IEnumerable<JsonElement> Data(JsonElement response) =>
+        response.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array
+            ? data.EnumerateArray()
+            : [];
 
     private static string BuildTraceUrl(
         string service,

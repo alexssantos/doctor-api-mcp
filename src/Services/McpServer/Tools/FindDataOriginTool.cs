@@ -24,7 +24,7 @@ public class FindDataOriginTool
         // Get routes for context
         var routes = await openApi.GetRoutesAsync(serviceName);
         var matchingRoute = routes.FirstOrDefault(r =>
-            r.Path.Equals(route, StringComparison.OrdinalIgnoreCase));
+            TraceSelection.Normalize(r.Path) == TraceSelection.Normalize(route));
 
         // Prefer the raw OTel name from the catalog (Jaeger is case-sensitive);
         // fall back to a case-insensitive match against Jaeger's service list.
@@ -40,22 +40,8 @@ public class FindDataOriginTool
         }
 
         // Get traces for this route
-        var spans = await jaeger.GetTraceSpansAsync(jaegerServiceName, limit: 10);
-
-        // Filter spans related to this route
-        var routeSpans = spans.Where(s =>
-            s.Tags.GetValueOrDefault("http.route", "")
-                .Equals(route, StringComparison.OrdinalIgnoreCase) ||
-            s.OperationName.Contains(route, StringComparison.OrdinalIgnoreCase))
-            .ToList();
-
-        // If no route-specific spans, use all
-        if (routeSpans.Count == 0)
-            routeSpans = spans;
-
-        // Get related trace IDs and build call chain
-        var traceIds = routeSpans.Select(s => s.TraceId).Distinct().Take(3).ToList();
-        var allRelatedSpans = spans.Where(s => traceIds.Contains(s.TraceId)).ToList();
+        var allRelatedSpans = await TraceSelection.FindForRouteAsync(
+            jaeger, jaegerServiceName, route, maxTraces: 3);
 
         // Build data flow
         var dataFlow = allRelatedSpans
@@ -91,6 +77,9 @@ public class FindDataOriginTool
             route,
             matchingEndpoint = matchingRoute != null ? new { matchingRoute.Method, matchingRoute.Path, matchingRoute.Summary } : null,
             dataFlow,
+            note = allRelatedSpans.Count == 0
+                ? $"No recent trace of '{route}' was found, so its data origin is unknown."
+                : null,
             runningPods = relevantPods.Select(p => new { p.Name, p.Status, p.Ready })
         };
 

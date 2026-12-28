@@ -25,7 +25,18 @@ public class TraceRouteTool
         if (catalog.TryGet(service, out var app) && app.OtelServiceName is not null)
             service = app.OtelServiceName;
 
-        var spans = await jaeger.GetTraceSpansAsync(service, operation, limit);
+        limit = Math.Clamp(limit, 1, TraceSelection.SearchDepth);
+        List<TraceSpan> spans;
+        if (string.IsNullOrWhiteSpace(operation))
+        {
+            spans = await TraceSelection.FindRecentAsync(jaeger, service, limit);
+        }
+        else
+        {
+            spans = await TraceSelection.FindForRouteAsync(jaeger, service, operation, limit);
+            if (spans.Count == 0)
+                spans = await jaeger.GetTraceSpansAsync(service, operation, limit);
+        }
 
         var grouped = spans
             .GroupBy(s => s.TraceId)
