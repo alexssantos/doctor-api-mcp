@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
 /* Explicit source so the landing-only build (vite.pages.config.ts, root:
    "pages") still scans this directory for classes — with a custom root,
@@ -18,7 +19,7 @@
   --z-popover: 50;
   --z-skip: 100;
 
-  --background: oklch(0.99 0 0);
+  --background: oklch(0.985 0.002 260);
   --foreground: oklch(0.18 0.01 260);
 
   --card: oklch(1 0 0);
@@ -50,10 +51,11 @@
      reach ~2:1, so these darker pairs carry anything readable. */
   --success-fg: oklch(0.48 0.13 155);
   --warning-fg: oklch(0.45 0.11 70);
+  --destructive-fg: oklch(0.5 0.2 27);
 
   --border: oklch(0.91 0.01 260);
   --input: oklch(0.91 0.01 260);
-  --ring: oklch(0.47 0.18 265 / 0.5);
+  --ring: oklch(0.47 0.18 265);
   --scrollbar-track: oklch(0.94 0.01 260);
   --scrollbar-thumb: oklch(0.64 0.025 260);
   --scrollbar-thumb-hover: oklch(0.5 0.05 260);
@@ -95,10 +97,11 @@
   --warning: oklch(0.8 0.16 80);
   --success-fg: oklch(0.8 0.15 155);
   --warning-fg: oklch(0.85 0.14 85);
+  --destructive-fg: oklch(0.79 0.13 25);
 
   --border: oklch(1 0 0 / 12%);
   --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.72 0.15 265 / 0.5);
+  --ring: oklch(0.72 0.15 265);
   --scrollbar-track: oklch(0.18 0.012 260);
   --scrollbar-thumb: oklch(0.42 0.025 260);
   --scrollbar-thumb-hover: oklch(0.55 0.06 260);
@@ -134,6 +137,7 @@
   --color-warning: var(--warning);
   --color-success-fg: var(--success-fg);
   --color-warning-fg: var(--warning-fg);
+  --color-destructive-fg: var(--destructive-fg);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -196,6 +200,19 @@
   }
 }
 
+/* Meters grow from empty on first paint; later changes are plain transitions. */
+@keyframes meter-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes gauge-in {
+  from {
+    stroke-dashoffset: var(--gauge-length);
+  }
+}
+
 @keyframes typing-bounce {
   0%,
   60%,
@@ -220,6 +237,16 @@
 }
 
 @layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .meter-fill {
+    animation: meter-in 600ms cubic-bezier(0.2, 0, 0, 1) backwards;
+  }
+  .gauge-fill {
+    animation: gauge-in 700ms cubic-bezier(0.2, 0, 0, 1) backwards;
+  }
+
   /* One treatment for the page, tab strip and scrollable tables. Native
      scrollbars otherwise stay light in Chromium while the dashboard is dark. */
   .scrollbar-thin {
