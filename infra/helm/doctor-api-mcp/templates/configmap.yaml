@@ -36,6 +36,7 @@ data:
   Discovery__RescanSeconds: {{ .Values.discovery.rescanSeconds | quote }}
   Discovery__RevalidateSeconds: {{ .Values.discovery.revalidateSeconds | quote }}
   Discovery__ForgetAfterMinutes: {{ .Values.discovery.forgetAfterMinutes | quote }}
+  Discovery__StateNamespace: {{ .Release.Namespace | quote }}
   Discovery__StateConfigMap: {{ printf "%s-state" (include "doctor-api-mcp.fullname" .) | quote }}
   {{- range $index, $value := .Values.discovery.excludeNamespaces }}
   Discovery__ExcludeNamespaces__{{ $index }}: {{ $value | quote }}

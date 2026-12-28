@@ -81,6 +81,27 @@ public sealed class ClusterAccessTests
     }
 
     [Fact]
+    public async Task State_config_map_is_checked_in_the_release_namespace()
+    {
+        var collector = new NamespacedKubernetesCollector();
+        var validator = CreateValidator(
+            new ClusterAccessOptions
+            {
+                Scope = ClusterAccessScope.Namespace,
+                ServiceDiscovery = true,
+                StateStorage = ClusterStateStorage.ConfigMap
+            },
+            services: new Dictionary<string, string?> { ["Discovery:StateNamespace"] = "observability" },
+            collector: collector);
+
+        await validator.ValidateAsync();
+
+        var stateReviews = collector.Reviews.Where(review => review.Resource == "configmaps").ToList();
+        Assert.NotEmpty(stateReviews);
+        Assert.All(stateReviews, review => Assert.Equal("observability", review.Namespace));
+    }
+
+    [Fact]
     public async Task Namespace_mode_rejects_cluster_wide_permissions()
     {
         var validator = CreateValidator(
