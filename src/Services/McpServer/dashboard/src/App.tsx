@@ -1,5 +1,5 @@
 import { Suspense, lazy, useState } from 'react'
-import { useIsFetching, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 
 import { AnomaliesPanel } from '@/components/dashboard/AnomaliesPanel'
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel'
@@ -12,8 +12,10 @@ import { ServiceHealthPanel } from '@/components/dashboard/ServiceHealthPanel'
 import { ServiceSpecPanel } from '@/components/dashboard/ServiceSpecPanel'
 import { ServiceSwitcher } from '@/components/dashboard/ServiceSwitcher'
 import { SystemOverviewPanel } from '@/components/dashboard/SystemOverviewPanel'
+import { Stagger, StaggerItem } from '@/components/ui/motion'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
+import { useDarkMode } from '@/hooks/use-dark-mode'
 import { applicationKey, useApplications, useOverview } from '@/lib/api'
 import { TABS, type TabId } from '@/lib/tabs'
 import { useHashTab } from '@/lib/useHashTab'
@@ -26,7 +28,7 @@ function App() {
   const overviewQuery = useOverview()
   const applicationsQuery = useApplications()
   const queryClient = useQueryClient()
-  const fetchingCount = useIsFetching()
+  const { isDark, toggle: toggleTheme } = useDarkMode()
   const [selectedKey, setSelectedKey] = useState<string>()
   const [minutes, setMinutes] = useState(30)
   const [tab, setTab] = useHashTab<TabId>(TABS, 'visao')
@@ -40,10 +42,19 @@ function App() {
   const enabledCount = applications.filter((app) => app.enabled).length
   const lastUpdated = Math.max(overviewQuery.dataUpdatedAt, applicationsQuery.dataUpdatedAt)
 
+  const openService = (key: string) => {
+    setSelectedKey(key)
+    setTab('servico')
+  }
+
+  const refresh = async () => {
+    await queryClient.refetchQueries({ type: 'active' })
+    return queryClient.getQueryCache().findAll({ type: 'active' }).every((query) => query.state.status !== 'error')
+  }
+
   const inspectService = (namespace: string, name: string) => {
     const app = applications.find((candidate) => candidate.namespace === namespace && candidate.name === name)
-    if (app) setSelectedKey(applicationKey(app))
-    setTab('servico')
+    if (app) openService(applicationKey(app))
   }
 
   return (
@@ -51,26 +62,30 @@ function App() {
       <a href="#main" className="skip-link">Pular para o conteúdo</a>
 
       <Header
+        activeTab={tab}
         lastUpdated={lastUpdated}
-        isFetching={fetchingCount > 0}
         systemStatus={overviewQuery.data?.system.healthStatus}
         hasDataError={overviewQuery.isError || applicationsQuery.isError}
-        onRefresh={() => queryClient.invalidateQueries()}
+        isDark={isDark}
+        onToggleTheme={toggleTheme}
+        onRefresh={refresh}
       />
 
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[90rem] px-4 py-5 sm:px-6 lg:px-8">
-        <TabsContent value="visao" className="flex flex-col gap-4">
-          <SystemOverviewPanel
-            overview={overviewQuery.data}
-            isLoading={overviewQuery.isLoading}
-            isError={overviewQuery.isError}
-            onRetry={() => overviewQuery.refetch()}
-            onInspect={(service) => inspectService(service.namespace, service.serviceName)}
-          />
-          <QuickLinks links={overviewQuery.data?.links} />
+        <TabsContent value="visao">
+          <Stagger view="visao" className="flex flex-col gap-4">
+            <SystemOverviewPanel
+              overview={overviewQuery.data}
+              isError={overviewQuery.isError}
+              isRetrying={overviewQuery.isFetching}
+              onRetry={() => overviewQuery.refetch()}
+              onInspect={(service) => inspectService(service.namespace, service.serviceName)}
+            />
+            <QuickLinks links={overviewQuery.data?.links} />
+          </Stagger>
         </TabsContent>
 
-        <TabsContent value="servico" className="flex flex-col gap-4">
+        <TabsContent value="servico" className="space-y-4">
           <ServiceSwitcher
             applications={applications}
             selectedKey={activeKey}
@@ -78,15 +93,17 @@ function App() {
             minutes={minutes}
             onMinutesChange={setMinutes}
           />
-          <div className="grid gap-4 xl:grid-cols-2">
-            <ServiceHealthPanel app={activeApp} minutes={minutes} />
-            <AnomaliesPanel app={activeApp} minutes={minutes} />
-          </div>
-          <DependenciesPanel app={activeApp} minutes={minutes} />
-          <ServiceSpecPanel app={activeApp} />
+          <Stagger view="servico" className="space-y-4">
+            <div className="grid gap-4 xl:grid-cols-2">
+              <StaggerItem><ServiceHealthPanel app={activeApp} minutes={minutes} /></StaggerItem>
+              <StaggerItem><AnomaliesPanel app={activeApp} minutes={minutes} /></StaggerItem>
+            </div>
+            <StaggerItem><DependenciesPanel app={activeApp} minutes={minutes} /></StaggerItem>
+            <StaggerItem><ServiceSpecPanel app={activeApp} /></StaggerItem>
+          </Stagger>
         </TabsContent>
 
-        <TabsContent value="incidente" className="flex flex-col gap-4">
+        <TabsContent value="incidente" className="space-y-4">
           <ServiceSwitcher
             applications={applications}
             selectedKey={activeKey}
@@ -94,10 +111,11 @@ function App() {
             minutes={minutes}
             onMinutesChange={setMinutes}
           />
-          <div className="grid items-start gap-4 xl:grid-cols-2">
-            <IncidentTimelinePanel app={activeApp} minutes={minutes} />
-            <RootCausePanel app={activeApp} minutes={minutes} />
-          </div>
+          <Stagger view="incidente" className="grid items-start gap-4 xl:grid-cols-2">
+            {/* On narrow screens the likely cause comes before the raw events. */}
+            <StaggerItem className="xl:order-2"><RootCausePanel app={activeApp} minutes={minutes} /></StaggerItem>
+            <StaggerItem><IncidentTimelinePanel key={activeKey} app={activeApp} minutes={minutes} /></StaggerItem>
+          </Stagger>
         </TabsContent>
 
         <TabsContent value="catalogo">
@@ -108,10 +126,7 @@ function App() {
             isError={applicationsQuery.isError}
             canManage={applicationsQuery.data?.canManage ?? false}
             selectedAppKey={activeKey}
-            onSelectApp={(key) => {
-              setSelectedKey(key)
-              setTab('servico')
-            }}
+            onSelectApp={openService}
             onRetry={() => applicationsQuery.refetch()}
           />
         </TabsContent>
@@ -129,8 +144,8 @@ function App() {
         </TabsContent>
       </main>
 
-      <footer className="mx-auto max-w-[90rem] px-4 py-8 text-center text-xs text-muted-foreground sm:px-6 lg:px-8">
-        mcp-apis · Health, dependências, anomalias, timeline e RCA · Prometheus, Jaeger, Loki e Kubernetes
+      <footer className="mx-auto max-w-[90rem] px-4 py-6 text-center text-xs text-muted-foreground sm:px-6 lg:px-8">
+        Dados de Prometheus, Jaeger, Loki e Kubernetes, atualizados a cada 15 segundos
       </footer>
     </Tabs>
   )

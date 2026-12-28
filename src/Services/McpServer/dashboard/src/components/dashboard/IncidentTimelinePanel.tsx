@@ -1,131 +1,115 @@
-import {
-  AlertCircle,
-  Boxes,
-  CircleHelp,
-  Clock3,
-  FileWarning,
-  GitCommitHorizontal,
-  ScrollText,
-  Waypoints,
-} from 'lucide-react'
+import { useState } from 'react'
+import { Boxes, Clock3, FileWarning, GitCommitHorizontal, ScrollText, Waypoints, type LucideIcon } from 'lucide-react'
 
-import { ConclusionBadge, ExecutionStatusBadge, SeverityBadge } from '@/components/dashboard/StatusBadge'
-import { SourceStatusStrip } from '@/components/dashboard/SourceStatusStrip'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { EmptyState, StaleNotice } from '@/components/ui/empty-state'
-import { Skeleton } from '@/components/ui/skeleton'
-import type { DiscoveredApplication, IncidentEvent } from '@/lib/api'
+import { EnginePanel } from '@/components/dashboard/EnginePanel'
+import { ConclusionBadge, SeverityBadge } from '@/components/dashboard/StatusBadge'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import { Button } from '@/components/ui/button'
+import { EmptyState } from '@/components/ui/empty-state'
+import type { DiscoveredApplication, FindingSeverity, IncidentEvent } from '@/lib/api'
 import { useIncidentTimeline } from '@/lib/api'
-import { formatDateTime, humanize } from '@/lib/format'
+import { formatDateTime, humanize, plural } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-function EventIcon({ event }: { event: IncidentEvent }) {
-  const Icon = event.source === 'deployments'
-    ? GitCommitHorizontal
-    : event.source === 'traces'
-      ? Waypoints
-      : event.source === 'logs'
-        ? ScrollText
-        : event.source === 'kubernetes' || event.source === 'events'
-          ? Boxes
-          : FileWarning
-  return <Icon className="size-4" aria-hidden="true" />
+const SOURCE_ICON: Record<string, LucideIcon> = {
+  deployments: GitCommitHorizontal,
+  traces: Waypoints,
+  logs: ScrollText,
+  kubernetes: Boxes,
+  events: Boxes,
+}
+const MARKER: Record<FindingSeverity, string> = {
+  info: 'text-muted-foreground',
+  warning: 'border-warning text-warning-fg',
+  critical: 'border-destructive text-destructive-fg',
+}
+const COLLAPSED = 12
+
+function TimelineEvent({ event }: { event: IncidentEvent }) {
+  const Icon = SOURCE_ICON[event.source] ?? FileWarning
+  return (
+    <li className="group/event relative grid grid-cols-[1.75rem_1fr] gap-3 pb-5 last:pb-0">
+      <span className="absolute top-7 bottom-0 left-3.5 w-px bg-border group-last/event:hidden" aria-hidden="true" />
+      <span className={cn('flex size-7 items-center justify-center rounded-full border bg-card', MARKER[event.severity])}>
+        <Icon className="size-3.5" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 pt-0.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <p className="text-sm font-medium">{humanize(event.type)}</p>
+          {event.severity !== 'info' && <SeverityBadge severity={event.severity} />}
+        </div>
+        <p className="mt-0.5 text-sm/relaxed break-words text-muted-foreground">{event.summary}</p>
+        <p className="mt-1 text-xs text-muted-foreground tabular">
+          <time dateTime={event.timestamp}>{formatDateTime(event.timestamp)}</time> · {humanize(event.source)}
+        </p>
+      </div>
+    </li>
+  )
 }
 
 export function IncidentTimelinePanel({ app, minutes }: { app?: DiscoveredApplication; minutes: number }) {
-  const query = useIncidentTimeline(app, minutes)
-  const envelope = query.data
-  const timeline = envelope?.data
+  const [expanded, setExpanded] = useState(false)
 
   return (
-    <Card aria-busy={query.isLoading}>
-      <CardHeader>
-        <CardTitle>
-          <Clock3 className="text-chart-1" aria-hidden="true" />
-          Timeline correlacionada
-          {envelope && <ExecutionStatusBadge status={envelope.executionStatus} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {!app && <EmptyState icon={CircleHelp} title="Selecione um serviço para reconstruir o incidente" />}
-        {app && (!app.enabled || !app.namespace) && (
-          <EmptyState
-            icon={CircleHelp}
-            title="Timeline indisponível"
-            description="O serviço precisa estar habilitado e associado a um namespace."
-          />
-        )}
-        {query.isLoading && !timeline && <Skeleton className="h-96 w-full" />}
-        {query.isError && !timeline && (
-          <EmptyState
-            variant="error"
-            icon={AlertCircle}
-            title="Não foi possível correlacionar o incidente"
-            description="A timeline precisa de pelo menos uma fonte temporal utilizável."
-            action={{ label: 'Tentar novamente', onClick: () => query.refetch() }}
-          />
-        )}
-        {query.isError && timeline && <StaleNotice onRetry={() => query.refetch()} />}
-
-        {timeline && (
-          <>
-            <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 px-3 py-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p className="text-xs text-muted-foreground">Início provável do incidente</p>
-                <p className="font-mono text-xs tabular">{formatDateTime(timeline.incidentStartedAt)}</p>
-              </div>
-              <ConclusionBadge conclusion={timeline.analysisConclusion} />
+    <EnginePanel
+      app={app}
+      query={useIncidentTimeline(app, minutes)}
+      icon={Clock3}
+      title="Timeline correlacionada"
+      description="Deploys, métricas, logs e traces em ordem"
+      errorTitle="Não foi possível montar a timeline"
+      errorDescription="Nenhuma fonte com histórico respondeu. Confira Prometheus, Loki e Jaeger."
+      skeletonClassName="h-96"
+    >
+      {(timeline) => (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs text-muted-foreground">Início provável do incidente</p>
+              <p className="text-sm font-medium tabular">
+                {timeline.incidentStartedAt ? formatDateTime(timeline.incidentStartedAt) : 'Sem incidente'}
+              </p>
             </div>
-            <SourceStatusStrip sources={envelope.sources} />
+            <ConclusionBadge conclusion={timeline.analysisConclusion} />
+          </div>
 
-            {timeline.events.length === 0 ? (
-              <EmptyState
-                icon={Clock3}
-                title="Nenhum evento relevante na janela"
-                description="As fontes consultadas não produziram deploys, anomalias, restarts, traces ou padrões de log correlacionáveis."
-                className="py-7"
-              />
-            ) : (
-              <ol className="relative ml-4 border-l border-border pl-6">
-                {timeline.events.map((event) => (
-                  <li key={event.id} className="relative pb-5 last:pb-0">
-                    <span className="absolute -left-[2.38rem] top-0 flex size-7 items-center justify-center rounded-full border bg-background text-muted-foreground">
-                      <EventIcon event={event} />
-                    </span>
-                    <article className="rounded-lg border border-border/70 p-3">
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                        <div>
-                          <p className="text-sm font-medium">{humanize(event.type)}</p>
-                          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{event.summary}</p>
-                        </div>
-                        <SeverityBadge severity={event.severity} />
-                      </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline">{humanize(event.source)}</Badge>
-                        <span className="font-mono text-[11px] text-muted-foreground tabular">
-                          {formatDateTime(event.timestamp)}
-                        </span>
-                        <span className="text-[11px] text-muted-foreground">
-                          {event.evidenceIds.length} evidência(s)
-                        </span>
-                      </div>
-                    </article>
-                  </li>
+          {timeline.events.length === 0 ? (
+            <EmptyState
+              icon={Clock3}
+              title="Nenhum evento na janela"
+              description="Amplie a janela de análise para procurar eventos mais antigos."
+            />
+          ) : (
+            <>
+              <ol>
+                {(expanded ? timeline.events : timeline.events.slice(0, COLLAPSED)).map((event) => (
+                  <TimelineEvent key={event.id} event={event} />
                 ))}
               </ol>
-            )}
+              {timeline.events.length > COLLAPSED && (
+                <Button variant="outline" size="sm" className="w-full" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+                  {expanded ? 'Mostrar menos' : `Mostrar mais ${plural(timeline.events.length - COLLAPSED, 'evento', 'eventos')}`}
+                </Button>
+              )}
+            </>
+          )}
 
-            {timeline.correlations.length > 0 && (
-              <details className="rounded-lg border px-3 py-2">
-                <summary className="cursor-pointer text-xs font-medium">Correlações determinísticas ({timeline.correlations.length})</summary>
-                <ul className="mt-2 space-y-1 font-mono text-[11px] text-muted-foreground">
-                  {timeline.correlations.map((correlation) => <li key={correlation}>{correlation}</li>)}
-                </ul>
-              </details>
-            )}
-          </>
-        )}
-      </CardContent>
-    </Card>
+          {timeline.correlations.length > 0 && (
+            <Accordion type="single" collapsible className="rounded-lg border px-3">
+              <AccordionItem value="correlations">
+                <AccordionTrigger className="min-h-11 py-3">
+                  {plural(timeline.correlations.length, 'correlação encontrada', 'correlações encontradas')}
+                </AccordionTrigger>
+                <AccordionContent>
+                  <ul className="space-y-1.5 font-mono text-xs break-all text-muted-foreground">
+                    {timeline.correlations.map((correlation) => <li key={correlation}>{correlation}</li>)}
+                  </ul>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          )}
+        </>
+      )}
+    </EnginePanel>
   )
 }

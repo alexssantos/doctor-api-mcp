@@ -1,42 +1,18 @@
-import {
-  Activity,
-  AlertTriangle,
-  Boxes,
-  CheckCircle2,
-  EyeOff,
-  FileJson,
-  Lock,
-  Network,
-  Settings2,
-  XCircle,
-} from 'lucide-react'
+import { ChevronRight, EyeOff, FileJson, Lock } from 'lucide-react'
 
+import { HealthStatusBadge } from '@/components/dashboard/StatusBadge'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn } from '@/lib/utils'
 import type { DiscoveredApplication, DiscoverySource } from '@/lib/api'
+import { formatPercent } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-const SOURCE_META: Record<DiscoverySource, { label: string; icon: typeof Boxes }> = {
-  deployment: { label: 'Deploy', icon: Boxes },
-  network: { label: 'Rede', icon: Network },
-  otel: { label: 'OTel', icon: Activity },
-  config: { label: 'Config', icon: Settings2 },
-}
-
-function healthStatus(app: DiscoveredApplication) {
-  const health = app.health
-  if (!health || health.healthStatus === 'unknown') {
-    return { label: 'Desconhecido', variant: 'outline' as const, icon: AlertTriangle }
-  }
-  if (health.healthStatus === 'healthy') {
-    return { label: 'Saudável', variant: 'success' as const, icon: CheckCircle2 }
-  }
-  if (health.healthStatus === 'critical') {
-    return { label: 'Crítico', variant: 'destructive' as const, icon: XCircle }
-  }
-  return { label: 'Degradado', variant: 'warning' as const, icon: AlertTriangle }
+const SOURCE_LABEL: Record<DiscoverySource, string> = {
+  deployment: 'Deployment',
+  network: 'Rede',
+  otel: 'Traces',
+  config: 'Configuração',
 }
 
 function minutesSince(iso: string) {
@@ -58,145 +34,83 @@ export function ApplicationCard({
   onToggle: (enabled: boolean) => void
   isToggling: boolean
 }) {
-  const status = healthStatus(app)
-  const StatusIcon = status.icon
-  const score = app.health?.score
+  const details = [
+    app.version && (/^\d/.test(app.version) ? `v${app.version}` : app.version),
+    app.team ?? app.owner,
+    app.desiredReplicas > 0 && `${app.readyReplicas} de ${app.desiredReplicas} réplicas`,
+    app.health?.score != null && `score ${app.health.score.toFixed(0)}`,
+    app.health && `${formatPercent(app.health.coverage)} de cobertura`,
+  ].filter(Boolean)
+  const hint = app.lockedDisabled
+    ? 'Travado pela label mcp-apis/indexed=false no Service.'
+    : !canManage
+      ? 'Só administradores podem alterar.'
+      : null
+  const switchId = `indexing-${app.namespace ?? 'none'}-${app.name}`
 
   return (
-    // The card itself is a plain container. Making it a `role="button"` while it
-    // contains a Switch nests interactive controls, which hides the switch from
-    // assistive tech — so selection lives on the real <button> below instead.
     <Card
       className={cn(
-        'transition-colors focus-within:border-primary/60',
-        selected ? 'border-primary ring-1 ring-ring' : 'hover:border-primary/40',
-        !app.enabled && 'opacity-70',
+        'flex h-full flex-col transition-[border-color,box-shadow] duration-150 hover:border-primary/40',
+        selected && 'border-primary/60',
       )}
     >
-      <CardHeader>
-        <CardTitle className="justify-between gap-2">
+      <div className="flex flex-1 flex-col gap-3 p-5 pb-4">
+        <div className="flex items-start justify-between gap-3">
+          {/* A real button, not a clickable card: the card also holds the switch. */}
           <button
             type="button"
             onClick={onSelect}
-            aria-pressed={selected}
-            title={`Abrir inteligência de ${app.name}`}
-            className="inline-flex min-h-11 min-w-0 cursor-pointer items-center truncate rounded font-mono text-sm hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="group/open -my-2 flex min-h-11 min-w-0 cursor-pointer items-center gap-1 rounded-md text-left font-mono text-sm font-medium break-all transition-colors duration-150 hover:text-primary"
           >
+            <span className="sr-only">Analisar </span>
             {app.name}
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform duration-150 group-hover/open:translate-x-0.5" aria-hidden="true" />
           </button>
+          <HealthStatusBadge status={app.health?.healthStatus ?? 'unknown'} />
+        </div>
 
-          <span className="flex shrink-0 items-center gap-2">
-            <Badge variant={status.variant}>
-              <StatusIcon className="size-3" />
-              {status.label}
-            </Badge>
-            {app.lockedDisabled || !canManage ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex">
-                    <Switch
-                      checked={app.enabled}
-                      disabled
-                      aria-label={
-                        app.lockedDisabled
-                          ? `Indexação de ${app.name} travada`
-                          : `Indexação de ${app.name} disponível apenas para administradores`
-                      }
-                    />
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent>
-                  {app.lockedDisabled
-                    ? 'Travado pela label mcp-apis/indexed=false no Service. Remova a label para liberar.'
-                    : 'Permissão administrativa necessária para alterar a indexação.'}
-                </TooltipContent>
-              </Tooltip>
-            ) : (
-              <Switch
-                checked={app.enabled}
-                disabled={isToggling}
-                onCheckedChange={onToggle}
-                aria-label={`Indexação MCP de ${app.name}`}
-              />
-            )}
-          </span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-2">
-        <p className="truncate text-xs text-muted-foreground" title={app.baseUrl ?? undefined}>
-          {app.baseUrl ?? 'sem endpoint HTTP (detectada apenas por traces)'}
+        <p className="text-xs break-all text-muted-foreground">
+          {app.baseUrl ?? 'Sem endpoint HTTP, detectada só por traces'}
         </p>
+        {details.length > 0 && <p className="text-xs text-muted-foreground tabular">{details.join(' · ')}</p>}
 
-        {(app.version || app.team || app.owner) && (
-          <p className="truncate text-[11px] text-muted-foreground">
-            {app.version ? `v${app.version}` : app.revision ? `rev. ${app.revision}` : ''}
-            {(app.version || app.revision) && (app.team || app.owner) ? ' · ' : ''}
-            {app.team ?? app.owner ?? ''}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {app.namespace && <Badge variant="outline">{app.namespace}</Badge>}
+          {app.openApi.validated && <Badge variant="outline"><FileJson aria-hidden="true" /> OpenAPI</Badge>}
+          {app.missing && (
+            <Badge variant="warning"><EyeOff aria-hidden="true" /> Não vista há {minutesSince(app.lastSeen)} min</Badge>
+          )}
+          <span className="text-xs text-muted-foreground">
+            via {app.sources.map((source) => SOURCE_LABEL[source] ?? source).join(', ')}
+          </span>
+        </div>
+
+        {!app.openApi.validated && app.baseUrl && (
+          <p className="text-xs/relaxed break-words text-warning-fg">
+            Sem OpenAPI válido. {app.openApi.failures[0] ?? 'Ainda não verificado.'}
           </p>
         )}
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {app.sources.map((source) => {
-            const meta = SOURCE_META[source]
-            if (!meta) return null
-            const SourceIcon = meta.icon
-            return (
-              <Badge key={source} variant="secondary">
-                <SourceIcon className="size-3" />
-                {meta.label}
-              </Badge>
-            )
-          })}
-          {app.namespace && <Badge variant="outline">{app.namespace}</Badge>}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          {app.openApi.validated ? (
-            <Badge variant="success">
-              <FileJson className="size-3" />
-              {app.openApi.path}
-            </Badge>
-          ) : app.baseUrl ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="inline-flex">
-                  <Badge variant="warning">
-                    <FileJson className="size-3" />
-                    Não indexável
-                  </Badge>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent className="max-w-xs">
-                {app.openApi.failures.length > 0
-                  ? app.openApi.failures.join(' · ')
-                  : 'Spec OpenAPI não validada ainda.'}
-              </TooltipContent>
-            </Tooltip>
-          ) : null}
-          {app.desiredReplicas > 0 && (
-            <Badge variant="outline" className="tabular">
-              {app.readyReplicas}/{app.desiredReplicas} réplicas
-            </Badge>
+      <div className="flex min-h-14 items-center justify-between gap-3 border-t px-5 py-3">
+        <label htmlFor={switchId} className={cn('text-sm', !hint && 'cursor-pointer')}>
+          Visível para o MCP
+          {hint && (
+            <span className="flex items-center gap-1 text-xs text-muted-foreground">
+              <Lock className="size-3 shrink-0" aria-hidden="true" /> {hint}
+            </span>
           )}
-          {score != null && (
-            <Badge variant="outline" className="tabular">
-              score {score.toFixed(0)} · cobertura {Math.round((app.health?.coverage ?? 0) * 100)}%
-            </Badge>
-          )}
-          {app.missing && (
-            <Badge variant="destructive" className="tabular">
-              <EyeOff className="size-3" />
-              Não vista há {minutesSince(app.lastSeen)}min
-            </Badge>
-          )}
-          {app.lockedDisabled && (
-            <Badge variant="outline">
-              <Lock className="size-3" />
-              Travada
-            </Badge>
-          )}
-        </div>
-      </CardContent>
+        </label>
+        <Switch
+          id={switchId}
+          checked={app.enabled}
+          disabled={hint !== null}
+          aria-busy={isToggling}
+          onCheckedChange={(enabled) => !isToggling && onToggle(enabled)}
+          aria-label={`Visível para o MCP: ${app.name}`}
+        />
+      </div>
     </Card>
   )
 }

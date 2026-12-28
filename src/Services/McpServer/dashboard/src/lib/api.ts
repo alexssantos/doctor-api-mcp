@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type Query } from '@tanstack/react-query'
 
 export type ExecutionStatus = 'complete' | 'partial' | 'unavailable'
 export type SourceAvailability = 'available' | 'stale' | 'unavailable'
@@ -351,6 +351,17 @@ function intelligenceUrl(
 export const applicationKey = (app: Pick<DiscoveredApplication, 'name' | 'namespace'>) =>
   `${app.namespace ?? '~'}/${app.name}`
 
+/**
+ * Changing the time window keeps the previous result on screen (dimmed) while
+ * the new one loads. Changing the service must not: the numbers would be read
+ * as belonging to the newly selected one.
+ */
+function keepForSameService(app?: DiscoveredApplication) {
+  const key = app ? applicationKey(app) : null
+  return <T,>(previous: T | undefined, query: Query<T> | undefined) =>
+    query?.queryKey[1] === key ? previous : undefined
+}
+
 export function useOverview() {
   return useQuery({
     queryKey: ['overview'],
@@ -375,6 +386,7 @@ export function useServiceHealth(app?: DiscoveredApplication, minutes = 30) {
       getJson<ObservationEnvelope<HealthReport>>(
         intelligenceUrl(app!, 'health', { minutes }),
       ),
+    placeholderData: keepForSameService(app),
     enabled: Boolean(app?.namespace && app.enabled),
   })
 }
@@ -396,6 +408,7 @@ export function useServiceDependencies(app?: DiscoveredApplication, minutes = 30
       getJson<ObservationEnvelope<DependencyGraph>>(
         intelligenceUrl(app!, 'dependencies', { minutes, depth }),
       ),
+    placeholderData: keepForSameService(app),
     enabled: Boolean(app?.namespace && app.enabled),
     retry: 0,
   })
@@ -408,6 +421,7 @@ export function useServiceAnomalies(app?: DiscoveredApplication, minutes = 30) {
       getJson<ObservationEnvelope<AnomalyReport>>(
         intelligenceUrl(app!, 'anomalies', { minutes }),
       ),
+    placeholderData: keepForSameService(app),
     enabled: Boolean(app?.namespace && app.enabled),
     retry: 0,
   })
@@ -420,6 +434,7 @@ export function useIncidentTimeline(app?: DiscoveredApplication, minutes = 30) {
       getJson<ObservationEnvelope<IncidentTimeline>>(
         intelligenceUrl(app!, 'timeline', { minutes }),
       ),
+    placeholderData: keepForSameService(app),
     enabled: Boolean(app?.namespace && app.enabled),
     retry: 0,
   })
@@ -432,6 +447,7 @@ export function useRootCause(app?: DiscoveredApplication, minutes = 30, depth = 
       getJson<ObservationEnvelope<RootCauseReport>>(
         intelligenceUrl(app!, 'root-cause', { minutes, depth }),
       ),
+    placeholderData: keepForSameService(app),
     enabled: Boolean(app?.namespace && app.enabled),
     retry: 0,
   })

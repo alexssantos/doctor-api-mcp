@@ -1,9 +1,18 @@
-import { Clock3, Database } from 'lucide-react'
-
-import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { SourceStatus } from '@/lib/api'
+import type { SourceAvailability, SourceStatus } from '@/lib/api'
 import { formatDateTime, humanize } from '@/lib/format'
+import { cn } from '@/lib/utils'
+
+const STATE: Record<SourceAvailability, string> = {
+  available: 'disponível',
+  stale: 'desatualizada',
+  unavailable: 'indisponível',
+}
+const DOT: Record<SourceAvailability, string> = {
+  available: 'bg-success',
+  stale: 'bg-warning',
+  unavailable: 'border border-muted-foreground',
+}
 
 export function SourceStatusStrip({ sources }: { sources: SourceStatus[] }) {
   if (sources.length === 0) return null
@@ -36,41 +45,27 @@ export function SourceStatusStrip({ sources }: { sources: SourceStatus[] }) {
     })
 
   return (
-    <div className="flex flex-wrap gap-1.5" aria-label="Estado das fontes de telemetria">
+    <ul className="flex flex-wrap gap-1.5 max-md:gap-y-0" aria-label="Estado das fontes de telemetria">
       {grouped.map((source) => (
-        <Tooltip key={source.name}>
-          <TooltipTrigger asChild>
-            <span className="inline-flex">
-              <Badge
-                variant={
-                  source.availability === 'available'
-                    ? 'success'
-                    : source.availability === 'stale'
-                      ? 'warning'
-                      : 'outline'
-                }
-              >
-                <Database aria-hidden="true" />
-                {humanize(source.name)} · {source.availability === 'available' ? 'ok' : source.availability}
-              </Badge>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-xs space-y-1">
-            <p className="font-medium">{humanize(source.name)}</p>
-            <p className="flex items-center gap-1 text-xs">
-              <Clock3 className="size-3" /> observado em {formatDateTime(source.observedAt)}
-            </p>
-            {source.freshnessSeconds != null && (
-              <p className="text-xs">Freshness: {source.freshnessSeconds}s</p>
-            )}
-            {source.warnings.map((warning) => (
-              <p key={warning} className="text-xs text-warning-fg">
-                {warning}
-              </p>
-            ))}
-          </TooltipContent>
-        </Tooltip>
+        <li key={source.name}>
+          <Tooltip>
+            {/* A real button: the freshness details must be reachable by keyboard. */}
+            <TooltipTrigger className="inline-flex min-h-11 min-w-11 cursor-help items-center rounded-md text-xs text-muted-foreground transition-colors duration-150 hover:text-foreground md:min-h-7">
+              <span className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2 py-0.5">
+                <span className={cn('size-1.5 rounded-full', DOT[source.availability])} aria-hidden="true" />
+                {humanize(source.name)}
+                {source.availability !== 'available' && <span>· {STATE[source.availability]}</span>}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-xs space-y-0.5">
+              <p className="font-medium">{humanize(source.name)}: {STATE[source.availability]}</p>
+              <p>Observado em {formatDateTime(source.observedAt)}</p>
+              <p>Consulta em {source.elapsedMilliseconds} ms, dado de {source.freshnessSeconds ?? 0}s atrás</p>
+              {source.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+            </TooltipContent>
+          </Tooltip>
+        </li>
       ))}
-    </div>
+    </ul>
   )
 }

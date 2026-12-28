@@ -1,149 +1,124 @@
-import { AlertCircle, BrainCircuit, CircleHelp, Lightbulb, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { BrainCircuit, ShieldAlert, ShieldCheck } from 'lucide-react'
 
-import { ConclusionBadge, ExecutionStatusBadge } from '@/components/dashboard/StatusBadge'
-import { SourceStatusStrip } from '@/components/dashboard/SourceStatusStrip'
+import { EnginePanel } from '@/components/dashboard/EnginePanel'
+import { ConclusionBadge } from '@/components/dashboard/StatusBadge'
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { EmptyState, StaleNotice } from '@/components/ui/empty-state'
+import { EmptyState } from '@/components/ui/empty-state'
+import { AnimatedNumber } from '@/components/ui/motion'
 import { Progress } from '@/components/ui/progress'
-import { Skeleton } from '@/components/ui/skeleton'
 import type { DiscoveredApplication, RootCauseHypothesis } from '@/lib/api'
 import { useRootCause } from '@/lib/api'
-import { formatPercent, humanize } from '@/lib/format'
+import { formatPercent, plural } from '@/lib/format'
 
-function HypothesisCard({ hypothesis, primary = false }: { hypothesis: RootCauseHypothesis; primary?: boolean }) {
+function Hypothesis({ hypothesis }: { hypothesis: RootCauseHypothesis }) {
   return (
-    <div className={primary ? 'rounded-lg border border-primary/40 bg-primary/5 p-4' : 'rounded-lg border p-3'}>
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {primary ? 'Hipótese principal' : humanize(hypothesis.id)}
-          </p>
-          <p className="mt-1 text-sm font-medium leading-relaxed">{hypothesis.summary}</p>
-        </div>
-        <Badge variant={hypothesis.confidence >= 0.75 ? 'success' : hypothesis.confidence >= 0.5 ? 'warning' : 'outline'}>
-          confiança {formatPercent(hypothesis.confidence)}
-        </Badge>
+    <div>
+      <div className="flex items-start justify-between gap-4">
+        <p className="text-sm/relaxed font-medium">{hypothesis.summary}</p>
+        {/* Confidence is magnitude, not good or bad: no status colour here. */}
+        <p className="shrink-0 text-right">
+          <span className="block text-xl leading-none font-semibold">
+            <AnimatedNumber value={hypothesis.confidence} format={(value) => formatPercent(value)} />
+          </span>
+          <span className="text-xs text-muted-foreground">confiança</span>
+        </p>
       </div>
       <Progress value={hypothesis.confidence * 100} className="mt-3" aria-label="Confiança da hipótese" />
-      <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-        <span>{hypothesis.supportingEvidenceIds.length} evidência(s) favorável(is)</span>
-        <span>·</span>
-        <span>{hypothesis.contradictingEvidenceIds.length} contrária(s)</span>
-        <span>·</span>
-        <span>{hypothesis.potentiallyAffectedServices.length} serviço(s) no impacto</span>
-      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        {plural(hypothesis.supportingEvidenceIds.length, 'evidência a favor', 'evidências a favor')},{' '}
+        {hypothesis.contradictingEvidenceIds.length} contra
+        {hypothesis.potentiallyAffectedServices.length > 0 &&
+          ` · pode afetar ${hypothesis.potentiallyAffectedServices.join(', ')}`}
+      </p>
     </div>
   )
 }
 
 export function RootCausePanel({ app, minutes }: { app?: DiscoveredApplication; minutes: number }) {
-  const query = useRootCause(app, minutes, 2)
-  const envelope = query.data
-  const report = envelope?.data
-
   return (
-    <Card aria-busy={query.isLoading}>
-      <CardHeader>
-        <CardTitle>
-          <BrainCircuit className="text-chart-4" aria-hidden="true" />
-          RCA explicável
-          {envelope && <ExecutionStatusBadge status={envelope.executionStatus} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {!app && <EmptyState icon={CircleHelp} title="Selecione um serviço para gerar hipóteses" />}
-        {app && (!app.enabled || !app.namespace) && (
-          <EmptyState
-            icon={CircleHelp}
-            title="RCA indisponível"
-            description="O serviço precisa estar habilitado e associado a um namespace."
-          />
-        )}
-        {query.isLoading && !report && <Skeleton className="h-96 w-full" />}
-        {query.isError && !report && (
-          <EmptyState
-            variant="error"
-            icon={AlertCircle}
-            title="Não foi possível executar o RCA"
-            description="Health, dependências e timeline não puderam ser consolidados."
-            action={{ label: 'Tentar novamente', onClick: () => query.refetch() }}
-          />
-        )}
-        {query.isError && report && <StaleNotice onRetry={() => query.refetch()} />}
-
-        {report && (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2">
-              <div>
-                <p className="text-xs text-muted-foreground">Cobertura causal</p>
-                <p className="font-mono text-sm font-semibold tabular">{formatPercent(report.coverage)}</p>
-              </div>
-              <ConclusionBadge conclusion={report.analysisConclusion} />
+    <EnginePanel
+      app={app}
+      query={useRootCause(app, minutes, 2)}
+      icon={BrainCircuit}
+      title="RCA explicável"
+      description="Hipóteses ordenadas pelas evidências"
+      errorTitle="Não foi possível analisar a causa raiz"
+      errorDescription="A análise depende da saúde, das dependências e da timeline. Confira as fontes e tente de novo."
+      skeletonClassName="h-96"
+    >
+      {(report) => (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-xs text-muted-foreground">Cobertura das evidências</p>
+              <p className="text-sm font-medium tabular">{formatPercent(report.coverage)}</p>
             </div>
-            <SourceStatusStrip sources={envelope.sources} />
+            <ConclusionBadge conclusion={report.analysisConclusion} />
+          </div>
 
-            {report.primaryHypothesis ? (
-              <HypothesisCard hypothesis={report.primaryHypothesis} primary />
-            ) : (
-              <EmptyState
-                icon={ShieldAlert}
-                title={report.analysisConclusion === 'notDetected' ? 'Nenhum incidente detectado' : 'Evidência insuficiente para causa raiz'}
-                description="O engine não promove hipóteses abaixo do limiar determinístico de confiança."
-                className="py-6"
-              />
-            )}
+          {report.primaryHypothesis ? (
+            <section aria-labelledby="primary-hypothesis-title" className="rounded-lg border border-primary/40 bg-primary/5 p-4">
+              <h3 id="primary-hypothesis-title" className="mb-2 text-xs font-medium text-primary">Hipótese principal</h3>
+              <Hypothesis hypothesis={report.primaryHypothesis} />
+            </section>
+          ) : (
+            <EmptyState
+              icon={ShieldAlert}
+              title={report.analysisConclusion === 'notDetected' ? 'Nenhum incidente detectado' : 'Evidência insuficiente para apontar uma causa'}
+              description="Hipóteses com pouca confiança não são exibidas."
+            />
+          )}
 
-            {report.alternatives.length > 0 && (
-              <details className="rounded-lg border px-3 py-2">
-                <summary className="cursor-pointer text-xs font-medium">Hipóteses alternativas ({report.alternatives.length})</summary>
-                <div className="mt-3 space-y-2">
-                  {report.alternatives.map((hypothesis) => <HypothesisCard key={hypothesis.id} hypothesis={hypothesis} />)}
-                </div>
-              </details>
-            )}
+          {report.alternatives.length > 0 && (
+            <Accordion type="single" collapsible className="rounded-lg border px-4">
+              <AccordionItem value="alternatives">
+                <AccordionTrigger className="min-h-11 py-3">
+                  {plural(report.alternatives.length, 'hipótese alternativa', 'hipóteses alternativas')}
+                </AccordionTrigger>
+                <AccordionContent className="space-y-5">
+                  {report.alternatives.map((hypothesis) => <Hypothesis key={hypothesis.id} hypothesis={hypothesis} />)}
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          )}
 
-            {report.limitations.length > 0 && (
-              <div role="status" className="rounded-lg border border-warning/30 bg-warning/8 p-3">
-                <p className="flex items-center gap-1.5 text-xs font-medium text-warning-fg">
-                  <ShieldAlert className="size-3.5" aria-hidden="true" /> Limitações
-                </p>
-                <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-warning-fg">
+          {report.limitations.length > 0 && (
+            <Alert className="border-warning/40 bg-warning/10 text-warning-fg">
+              <ShieldAlert aria-hidden="true" />
+              <AlertTitle>Limitações desta análise</AlertTitle>
+              <AlertDescription className="text-warning-fg">
+                <ul className="space-y-1">
                   {report.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}
                 </ul>
-              </div>
-            )}
+              </AlertDescription>
+            </Alert>
+          )}
 
-            <section aria-labelledby="recommendations-title">
-              <h3 id="recommendations-title" className="mb-2 flex items-center gap-1.5 text-sm font-semibold">
-                <Lightbulb className="size-4 text-warning-fg" aria-hidden="true" /> Próximos passos
-              </h3>
-              {report.recommendations.length === 0 ? (
-                <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-                  Nenhuma recomendação necessária nesta janela.
-                </p>
-              ) : (
-                <ol className="space-y-2">
-                  {report.recommendations.map((recommendation, index) => (
-                    <li key={`${recommendation.priority}-${index}`} className="rounded-lg border px-3 py-3">
-                      <div className="flex items-start gap-3">
-                        <Badge variant={recommendation.priority === 'P1' ? 'warning' : 'outline'}>{recommendation.priority}</Badge>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium leading-relaxed">{recommendation.action}</p>
-                          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{recommendation.reason}</p>
-                        </div>
-                        <Badge variant="secondary" title="O MCP não executa mudanças">
-                          <ShieldCheck aria-hidden="true" /> somente leitura
-                        </Badge>
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              )}
-            </section>
-          </>
-        )}
-      </CardContent>
-    </Card>
+          <section aria-labelledby="recommendations-title" className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="recommendations-title" className="text-sm font-medium">Próximos passos</h3>
+              <Badge variant="secondary"><ShieldCheck aria-hidden="true" /> somente leitura</Badge>
+            </div>
+            {report.recommendations.length === 0 ? (
+              <p className="text-sm text-muted-foreground">Nenhuma ação necessária nesta janela.</p>
+            ) : (
+              <ol className="divide-y rounded-lg border">
+                {report.recommendations.map((recommendation, index) => (
+                  <li key={`${recommendation.priority}-${index}`} className="flex items-start gap-3 px-3 py-3">
+                    <Badge variant={recommendation.priority === 'P1' ? 'warning' : 'outline'}>{recommendation.priority}</Badge>
+                    <div className="min-w-0">
+                      <p className="text-sm/relaxed font-medium">{recommendation.action}</p>
+                      <p className="mt-0.5 text-xs/relaxed text-muted-foreground">{recommendation.reason}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </>
+      )}
+    </EnginePanel>
   )
 }

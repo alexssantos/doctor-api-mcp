@@ -1,208 +1,208 @@
-import {
-  Activity,
-  AlertCircle,
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  CircleHelp,
-  ServerCog,
-} from 'lucide-react'
-import type { ComponentType } from 'react'
+import { AlertCircle, AlertTriangle, ArrowRight, CheckCircle2, CircleHelp, XCircle, type LucideIcon } from 'lucide-react'
 
 import { HealthStatusBadge } from '@/components/dashboard/StatusBadge'
 import { SourceStatusStrip } from '@/components/dashboard/SourceStatusStrip'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
+import { AnimatedNumber, StaggerItem } from '@/components/ui/motion'
+import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { OverviewResponse, ServiceIdentity } from '@/lib/api'
-import { formatPercent } from '@/lib/format'
+import type { HealthState, OverviewResponse, ServiceIdentity, SystemHealthSummary } from '@/lib/api'
+import { formatPercent, formatWindow, plural } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
-function MetricTile({
-  label,
-  value,
-  detail,
-  icon: Icon,
-  tone,
-}: {
-  label: string
-  value: string
-  detail: string
-  icon: ComponentType<{ className?: string }>
-  tone: string
-}) {
+const STATES: Array<{ key: HealthState; label: string; icon: LucideIcon; fill: string; ink: string }> = [
+  { key: 'critical', label: 'Críticos', icon: XCircle, fill: 'bg-destructive', ink: 'text-destructive-fg' },
+  { key: 'degraded', label: 'Degradados', icon: AlertTriangle, fill: 'bg-warning', ink: 'text-warning-fg' },
+  { key: 'unknown', label: 'Desconhecidos', icon: CircleHelp, fill: 'bg-muted-foreground', ink: 'text-muted-foreground' },
+  { key: 'healthy', label: 'Saudáveis', icon: CheckCircle2, fill: 'bg-success', ink: 'text-success-fg' },
+]
+const PRIORITY = Object.fromEntries(STATES.map((state, index) => [state.key, index])) as Record<HealthState, number>
+const SCORE_FILL = Object.fromEntries(STATES.map((state) => [state.key, state.fill])) as Record<HealthState, string>
+
+function verdict(system: SystemHealthSummary) {
+  const attention = system.critical + system.degraded
+  if (system.totalServices === 0) return 'Nenhum serviço em análise'
+  if (attention > 0) {
+    if (system.totalServices === 1) return 'O serviço precisa de atenção'
+    return `${attention} de ${system.totalServices} serviços ${attention === 1 ? 'precisa' : 'precisam'} de atenção`
+  }
+  if (system.unknown > 0) return `Faltam sinais de ${plural(system.unknown, 'serviço', 'serviços')}`
+  return system.totalServices === 1 ? 'O serviço está saudável' : `Os ${system.totalServices} serviços estão saudáveis`
+}
+
+function Readiness({ label, ready, total }: { label: string; ready: number; total: number }) {
   return (
-    <Card>
-      <CardContent className="flex min-h-28 items-start justify-between gap-3 p-4">
-        <div>
-          <p className="text-xs font-medium text-muted-foreground">{label}</p>
-          <p className="mt-1 text-2xl font-semibold tracking-tight tabular">{value}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{detail}</p>
-        </div>
-        <span className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${tone}`}>
-          <Icon className="size-5" aria-hidden="true" />
-        </span>
-      </CardContent>
-    </Card>
+    <div>
+      <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-medium"><AnimatedNumber value={ready} /> de <AnimatedNumber value={total} /></span>
+      </div>
+      <Progress
+        value={total > 0 ? (ready / total) * 100 : 0}
+        indicatorClassName={ready < total ? 'bg-warning' : 'bg-success'}
+        aria-label={label}
+      />
+    </div>
   )
 }
 
 export function SystemOverviewPanel({
   overview,
-  isLoading,
   isError,
+  isRetrying,
   onRetry,
   onInspect,
 }: {
   overview?: OverviewResponse
-  isLoading: boolean
   isError: boolean
+  isRetrying: boolean
   onRetry: () => void
   onInspect: (service: ServiceIdentity) => void
 }) {
-  if (isLoading && !overview) {
-    return (
-      <div className="space-y-4" aria-busy="true">
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <Skeleton key={index} className="h-28 w-full" />
-          ))}
-        </div>
-        <Skeleton className="h-80 w-full" />
+  if (!overview) {
+    return isError ? (
+      <EmptyState
+        variant="error"
+        icon={AlertCircle}
+        title="Não foi possível carregar a saúde do sistema"
+        description="Confira se o MCP Server está no ar e se você tem acesso a ele."
+        action={{ label: 'Tentar novamente', onClick: onRetry, isPending: isRetrying }}
+      />
+    ) : (
+      <div className="space-y-4" aria-busy="true" aria-label="Carregando a saúde do sistema">
+        <Skeleton className="h-60 w-full rounded-xl" />
+        <Skeleton className="h-72 w-full rounded-xl" />
       </div>
     )
   }
 
-  if (isError && !overview) {
-    return (
-      <EmptyState
-        variant="error"
-        icon={AlertCircle}
-        title="Não foi possível consolidar a saúde do sistema"
-        description="O backend não retornou o resumo dos engines. Verifique autenticação e conectividade com Kubernetes e Prometheus."
-        action={{ label: 'Tentar novamente', onClick: onRetry }}
-      />
-    )
-  }
-
-  if (!overview) return null
-  const system = overview.system
+  const { system, cluster } = overview
+  const services = [...system.services].sort(
+    (a, b) => PRIORITY[a.healthStatus] - PRIORITY[b.healthStatus] || (a.score ?? 101) - (b.score ?? 101),
+  )
 
   return (
-    <div className="space-y-4">
-      <section aria-labelledby="system-summary-heading" className="space-y-3">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">
-              Visão SRE · janela {overview.window.duration}
-            </p>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              <h2 id="system-summary-heading" className="text-xl font-semibold tracking-tight">
-                Saúde consolidada
+    <>
+      <StaggerItem>
+        <Card>
+          <CardContent className="grid gap-8 p-5 sm:p-6 lg:grid-cols-[1fr_18rem]">
+            <section aria-labelledby="system-summary-heading" className="min-w-0">
+              <h2 id="system-summary-heading" className="text-sm text-muted-foreground">
+                Saúde consolidada, últimos {formatWindow(overview.window)}
               </h2>
-              <HealthStatusBadge status={system.healthStatus} />
-            </div>
-          </div>
-          <SourceStatusStrip sources={overview.sources} />
-        </div>
+              <p className="mt-1 text-2xl font-semibold tracking-tight text-balance sm:text-3xl">{verdict(system)}</p>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          <MetricTile
-            label="Serviços analisados"
-            value={String(system.totalServices)}
-            detail={`${overview.cluster.readyPods}/${overview.cluster.totalPods} pods prontos`}
-            icon={ServerCog}
-            tone="bg-primary/12 text-primary"
-          />
-          <MetricTile
-            label="Saudáveis"
-            value={String(system.healthy)}
-            detail="score e cobertura suficientes"
-            icon={CheckCircle2}
-            tone="bg-success/15 text-success-fg"
-          />
-          <MetricTile
-            label="Degradados"
-            value={String(system.degraded)}
-            detail="atenção operacional"
-            icon={AlertTriangle}
-            tone="bg-warning/15 text-warning-fg"
-          />
-          <MetricTile
-            label="Críticos"
-            value={String(system.critical)}
-            detail="ação investigativa prioritária"
-            icon={Activity}
-            tone="bg-destructive/12 text-destructive"
-          />
-          <MetricTile
-            label="Desconhecidos"
-            value={String(system.unknown)}
-            detail="cobertura insuficiente"
-            icon={CircleHelp}
-            tone="bg-muted text-muted-foreground"
-          />
-        </div>
-      </section>
+              {system.totalServices > 0 && (
+                <div className="mt-6 flex h-3 gap-0.5" aria-hidden="true">
+                  {STATES.filter((state) => system[state.key] > 0).map((state) => (
+                    <div
+                      key={state.key}
+                      className={cn('rounded-sm transition-[flex-grow] duration-500 ease-[cubic-bezier(0.2,0,0,1)]', state.fill)}
+                      style={{ flexGrow: system[state.key], flexBasis: 0 }}
+                    />
+                  ))}
+                </div>
+              )}
+              <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                {STATES.map(({ key, label, icon: Icon, ink }) => (
+                  <div key={key}>
+                    <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <Icon className={cn('size-3.5', ink)} aria-hidden="true" /> {label}
+                    </dt>
+                    <dd className={cn('mt-0.5 text-2xl font-semibold', system[key] === 0 && 'text-muted-foreground')}>
+                      <AnimatedNumber value={system[key]} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+
+            <section aria-labelledby="cluster-heading" className="space-y-4 lg:border-l lg:pl-8">
+              <h2 id="cluster-heading" className="text-sm font-medium">Prontidão do cluster</h2>
+              <Readiness label="Pods prontos" ready={cluster.readyPods} total={cluster.totalPods} />
+              <Readiness label="Deployments prontos" ready={cluster.readyDeployments} total={cluster.totalDeployments} />
+              <SourceStatusStrip sources={overview.sources} />
+            </section>
+          </CardContent>
+        </Card>
+      </StaggerItem>
 
       {overview.warnings.length > 0 && (
-        <div role="status" className="rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-fg">
-          {overview.warnings.join(' · ')}
-        </div>
+        <StaggerItem>
+          <Alert role="status" className="border-warning/40 bg-warning/10 text-warning-fg">
+            <AlertTriangle aria-hidden="true" />
+            <AlertDescription className="text-warning-fg">
+              {overview.warnings.map((warning) => <p key={warning}>{warning}</p>)}
+            </AlertDescription>
+          </Alert>
+        </StaggerItem>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Prioridade por serviço</CardTitle>
-        </CardHeader>
-        <CardContent className="px-0 pb-0">
-          {system.services.length === 0 ? (
-            <EmptyState
-              icon={CircleHelp}
-              title="Nenhum serviço habilitado para análise"
-              description="Habilite aplicações no catálogo para incluí-las no resumo sistêmico."
-              className="m-5"
-            />
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Serviço</TableHead>
-                  <TableHead>Estado</TableHead>
-                  <TableHead className="text-right">Score</TableHead>
-                  <TableHead className="text-right">Cobertura</TableHead>
-                  <TableHead className="text-right">Findings críticos</TableHead>
-                  <TableHead><span className="sr-only">Ação</span></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {system.services.map((summary) => (
-                  <TableRow key={`${summary.service.namespace}/${summary.service.serviceName}`}>
-                    <TableCell>
-                      <p className="font-mono text-xs font-medium">{summary.service.serviceName}</p>
-                      <p className="text-xs text-muted-foreground">{summary.service.namespace}</p>
-                    </TableCell>
-                    <TableCell><HealthStatusBadge status={summary.healthStatus} /></TableCell>
-                    <TableCell className="text-right font-mono tabular">
-                      {summary.score == null ? '—' : summary.score.toFixed(0)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono tabular">
-                      {formatPercent(summary.coverage)}
-                    </TableCell>
-                    <TableCell className="text-right font-mono tabular">{summary.criticalFindings}</TableCell>
-                    <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => onInspect(summary.service)}>
-                        Analisar <ArrowRight aria-hidden="true" />
-                      </Button>
-                    </TableCell>
+      <StaggerItem>
+        <Card>
+          <CardHeader>
+            <CardTitle>Prioridade por serviço</CardTitle>
+            <CardDescription>Os que mais precisam de atenção vêm primeiro</CardDescription>
+          </CardHeader>
+          <CardContent className="px-0 pt-2 pb-1">
+            {services.length === 0 ? (
+              <EmptyState
+                icon={CircleHelp}
+                title="Nenhum serviço habilitado para análise"
+                description="Habilite aplicações no catálogo para vê-las aqui."
+                className="m-5"
+              />
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-5">Serviço</TableHead>
+                    <TableHead>Estado</TableHead>
+                    <TableHead>Score</TableHead>
+                    <TableHead className="text-right">Cobertura</TableHead>
+                    <TableHead className="text-right">Achados críticos</TableHead>
+                    <TableHead><span className="sr-only">Ação</span></TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+                </TableHeader>
+                <TableBody>
+                  {services.map((summary) => (
+                    <TableRow key={`${summary.service.namespace}/${summary.service.serviceName}`} className="group">
+                      <TableCell className="pl-5">
+                        <p className="font-mono text-sm font-medium whitespace-nowrap">{summary.service.serviceName}</p>
+                        <p className="text-xs text-muted-foreground">{summary.service.namespace}</p>
+                      </TableCell>
+                      <TableCell><HealthStatusBadge status={summary.healthStatus} /></TableCell>
+                      <TableCell>
+                        <div className="flex min-w-32 items-center gap-2">
+                          <span className="w-7 font-medium">
+                            {summary.score == null ? '—' : <AnimatedNumber value={summary.score} />}
+                          </span>
+                          <Progress value={summary.score ?? 0} indicatorClassName={SCORE_FILL[summary.healthStatus]} aria-hidden="true" />
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-right tabular">{formatPercent(summary.coverage)}</TableCell>
+                      <TableCell className={cn('text-right tabular', summary.criticalFindings > 0 && 'font-medium text-destructive-fg')}>
+                        {summary.criticalFindings}
+                      </TableCell>
+                      <TableCell className="pr-4 text-right">
+                        <Button variant="ghost" size="sm" onClick={() => onInspect(summary.service)}>
+                          Analisar
+                          <span className="sr-only"> {summary.service.serviceName}</span>
+                          <ArrowRight className="transition-transform duration-150 group-hover:translate-x-0.5" aria-hidden="true" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      </StaggerItem>
+    </>
   )
 }

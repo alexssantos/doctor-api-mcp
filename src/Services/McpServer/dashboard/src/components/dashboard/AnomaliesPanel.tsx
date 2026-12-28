@@ -1,10 +1,8 @@
-import { AlertCircle, CircleHelp, ScanSearch } from 'lucide-react'
+import { ScanSearch } from 'lucide-react'
 
-import { ConclusionBadge, ExecutionStatusBadge, SeverityBadge } from '@/components/dashboard/StatusBadge'
-import { SourceStatusStrip } from '@/components/dashboard/SourceStatusStrip'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { EmptyState, StaleNotice } from '@/components/ui/empty-state'
-import { Skeleton } from '@/components/ui/skeleton'
+import { EnginePanel } from '@/components/dashboard/EnginePanel'
+import { ConclusionBadge, SeverityBadge } from '@/components/dashboard/StatusBadge'
+import { EmptyState } from '@/components/ui/empty-state'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { DiscoveredApplication } from '@/lib/api'
 import { useServiceAnomalies } from '@/lib/api'
@@ -17,58 +15,31 @@ function deviation(value: number | null) {
 }
 
 export function AnomaliesPanel({ app, minutes }: { app?: DiscoveredApplication; minutes: number }) {
-  const query = useServiceAnomalies(app, minutes)
-  const envelope = query.data
-  const report = envelope?.data
-
   return (
-    <Card aria-busy={query.isLoading}>
-      <CardHeader>
-        <CardTitle>
-          <ScanSearch className="text-chart-3" aria-hidden="true" />
-          Anomaly Engine
-          {envelope && <ExecutionStatusBadge status={envelope.executionStatus} />}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {!app && <EmptyState icon={CircleHelp} title="Selecione um serviço para comparar baselines" />}
-        {app && (!app.enabled || !app.namespace) && (
-          <EmptyState
-            icon={CircleHelp}
-            title="Análise de anomalias indisponível"
-            description="O serviço precisa estar habilitado e associado a um namespace."
-          />
-        )}
-        {query.isLoading && !report && <Skeleton className="h-56 w-full" />}
-        {query.isError && !report && (
-          <EmptyState
-            variant="error"
-            icon={AlertCircle}
-            title="Não foi possível comparar os baselines"
-            description="Prometheus não respondeu à janela atual, anterior, de 24h ou de 7 dias."
-            action={{ label: 'Tentar novamente', onClick: () => query.refetch() }}
-          />
-        )}
-        {query.isError && report && <StaleNotice onRetry={() => query.refetch()} />}
-
-        {report && (
-          <>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2">
-              <div>
-                <p className="text-xs text-muted-foreground">Conclusão da janela</p>
-                <p className="text-xs text-muted-foreground">robust Z-score + comparação temporal</p>
-              </div>
-              <ConclusionBadge conclusion={report.analysisConclusion} />
-            </div>
-            <SourceStatusStrip sources={envelope.sources} />
-            {report.anomalies.length === 0 ? (
-              <EmptyState
-                icon={ScanSearch}
-                title="Nenhuma anomalia detectada"
-                description="Os sinais ficaram dentro dos baselines determinísticos da janela."
-                className="py-6"
-              />
-            ) : (
+    <EnginePanel
+      app={app}
+      query={useServiceAnomalies(app, minutes)}
+      icon={ScanSearch}
+      title="Anomaly Engine"
+      description="Cada sinal comparado ao próprio histórico"
+      errorTitle="Não foi possível comparar os sinais"
+      errorDescription="O Prometheus não respondeu. Confira se ele está no ar e tente de novo."
+      skeletonClassName="h-80"
+    >
+      {(report) => (
+        <>
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">Conclusão da janela</span>
+            <ConclusionBadge conclusion={report.analysisConclusion} />
+          </div>
+          {report.anomalies.length === 0 ? (
+            <EmptyState
+              icon={ScanSearch}
+              title="Nenhuma anomalia detectada"
+              description="Os sinais ficaram dentro do comportamento esperado para a janela."
+            />
+          ) : (
+            <div className="rounded-lg border">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -112,10 +83,10 @@ export function AnomaliesPanel({ app, minutes }: { app?: DiscoveredApplication; 
                   ))}
                 </TableBody>
               </Table>
-            )}
-          </>
-        )}
-      </CardContent>
-    </Card>
+            </div>
+          )}
+        </>
+      )}
+    </EnginePanel>
   )
 }
