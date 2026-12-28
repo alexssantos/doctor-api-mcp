@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { AnomaliesPanel } from '@/components/dashboard/AnomaliesPanel'
 import { ApplicationsPanel } from '@/components/dashboard/ApplicationsPanel'
+import { CommandMenu } from '@/components/dashboard/CommandMenu'
 import { DependenciesPanel } from '@/components/dashboard/DependenciesPanel'
 import { Header } from '@/components/dashboard/Header'
 import { IncidentTimelinePanel } from '@/components/dashboard/IncidentTimelinePanel'
@@ -29,6 +30,7 @@ function App() {
   const applicationsQuery = useApplications()
   const queryClient = useQueryClient()
   const { isDark, toggle: toggleTheme } = useDarkMode()
+  const [searchOpen, setSearchOpen] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string>()
   const [minutes, setMinutes] = useState(30)
   const [tab, setTab] = useHashTab<TabId>(TABS, 'visao')
@@ -69,6 +71,17 @@ function App() {
         isDark={isDark}
         onToggleTheme={toggleTheme}
         onRefresh={refresh}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
+      <CommandMenu
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        applications={applications}
+        onOpenService={openService}
+        onNavigate={setTab}
+        onRefresh={refresh}
+        isDark={isDark}
+        onToggleTheme={toggleTheme}
       />
 
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[90rem] px-4 py-5 sm:px-6 lg:px-8">

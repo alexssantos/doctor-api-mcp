@@ -529,6 +529,40 @@ test('mantém navegação por teclado, tema escuro, touch targets e layout móve
   expect(runtimeErrors).toEqual([])
 })
 
+test('busca por teclado, confirma ações do catálogo e recupera de falhas', async ({ page }) => {
+  await mockDashboard(page)
+  let attempts = 0
+  await page.route('**/applications/orders-api/indexing', async (route) => {
+    attempts++
+    if (attempts > 1) return route.fulfill({ status: 500, body: 'boom' })
+    await fulfillJson(route, { name: 'orders-api', namespace: 'mcp-apis', enabled: false, persisted: true })
+  })
+  await page.goto('./')
+  await expect(page.getByText('1 de 2 serviços precisa de atenção')).toBeVisible()
+
+  await page.keyboard.press('Control+k')
+  await page.getByPlaceholder('Buscar serviço, página ou ação').fill('catalog-api')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Serviço' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('combobox', { name: 'Serviço' })).toContainText('catalog-api')
+
+  await page.getByRole('radio', { name: 'Última hora' }).click()
+  await expect(page.getByRole('radio', { name: 'Última hora' })).toHaveAttribute('aria-checked', 'true')
+
+  await page.getByRole('tab', { name: 'Catálogo' }).click()
+  const toggle = page.getByRole('switch', { name: /orders-api/ })
+  await toggle.click()
+  await expect(page.getByText('orders-api saiu do MCP')).toBeVisible()
+  await expect(toggle).toBeChecked() // the mocked catalog still reports it enabled
+  await toggle.click()
+  await expect(page.getByText('Não foi possível alterar orders-api')).toBeVisible()
+  await expect(toggle).toBeChecked()
+
+  await page.getByRole('button', { name: 'Atualizar dados' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'Dados atualizados' })).toHaveCount(1)
+})
+
 test('respeita movimento reduzido e reflui a 320px', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 320, height: 700 })
