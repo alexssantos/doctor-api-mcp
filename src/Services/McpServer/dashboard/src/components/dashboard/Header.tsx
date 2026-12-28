@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Activity, Check, Moon, RefreshCw, Sun, TriangleAlert } from 'lucide-react'
+import { Activity, Check, Moon, RefreshCw, Search, Sun, TriangleAlert } from 'lucide-react'
 import { motion } from 'motion/react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { IconSwap } from '@/components/ui/motion'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { HealthState } from '@/lib/api'
@@ -63,6 +64,7 @@ export function Header({
   isDark,
   onToggleTheme,
   onRefresh,
+  onOpenSearch,
 }: {
   activeTab: TabId
   lastUpdated: number
@@ -71,6 +73,7 @@ export function Header({
   isDark: boolean
   onToggleTheme: () => void
   onRefresh: () => Promise<boolean>
+  onOpenSearch: () => void
 }) {
   const status = hasDataError
     ? ({ label: 'Dados indisponíveis', variant: 'destructive', dot: 'bg-destructive' } as const)
@@ -99,6 +102,17 @@ export function Header({
           <span className="hidden text-xs text-muted-foreground tabular lg:inline">
             {lastUpdated > 0 && `Atualizado às ${new Date(lastUpdated).toLocaleTimeString('pt-BR')}`}
           </span>
+          <Button
+            variant="outline"
+            className="text-muted-foreground max-md:w-11 max-md:px-0"
+            onClick={onOpenSearch}
+            aria-label="Buscar serviço, página ou ação"
+            aria-keyshortcuts="Control+K Meta+K"
+          >
+            <Search aria-hidden="true" />
+            <span className="hidden md:inline">Buscar</span>
+            <Kbd className="hidden md:inline-flex">Ctrl K</Kbd>
+          </Button>
           <RefreshButton onRefresh={onRefresh} />
           <Button variant="outline" size="icon" onClick={onToggleTheme} aria-label={isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro'}>
             <IconSwap id={isDark ? 'sun' : 'moon'}>
