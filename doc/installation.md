@@ -225,6 +225,12 @@ Instale ou atualize:
 helm upgrade --install doctor-api-mcp oci://registry-1.docker.io/alexssantos/doctor-api-mcp-chart --version 0.2.0 -n mcp-apis --create-namespace -f values-production.yaml
 ```
 
+### Preparar os serviços
+
+As ferramentas só mostram dados de serviços que publicam traces, métricas, logs e uma spec OpenAPI. O [guia de preparação](../instrumentation/README.md) traz o passo a passo para Go, Node, Python, Java e .NET, inclusive com serviços em mais de um cluster.
+
+Serviços em portas diferentes de 80, 443 e 8080 precisam estar em `security.allowedServicePorts`.
+
 ## Autenticação para ambientes expostos
 
 O quick start deixa a autenticação desabilitada para reduzir atrito em um cluster local confiável. Antes de publicar um Ingress, habilite reader/admin e forneça chaves fortes:
