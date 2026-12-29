@@ -2,8 +2,8 @@ apiVersion: v2
 name: doctor-api-mcp-chart
 description: MCP server that correlates Kubernetes and observability signals for AI agents
 type: application
-version: 0.2.0
-appVersion: "0.2.0"
+version: 0.3.0
+appVersion: "0.3.0"
 home: https://github.com/alexssantos/doctor-api-mcp
 sources:
   - https://github.com/alexssantos/doctor-api-mcp

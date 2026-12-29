@@ -131,7 +131,7 @@ Combinações inseguras ou inconsistentes são rejeitadas pelo schema Helm e pel
 ## Helm via OCI ou chart local
 
 ```bash
-helm upgrade --install doctor-api-mcp oci://registry-1.docker.io/alexssantos/doctor-api-mcp-chart --version 0.2.0 --namespace mcp-apis --create-namespace
+helm upgrade --install doctor-api-mcp oci://registry-1.docker.io/alexssantos/doctor-api-mcp-chart --version 0.3.0 --namespace mcp-apis --create-namespace
 ```
 
 O chart também pode ser instalado diretamente a partir do clone:
@@ -222,7 +222,7 @@ security:
 Instale ou atualize:
 
 ```bash
-helm upgrade --install doctor-api-mcp oci://registry-1.docker.io/alexssantos/doctor-api-mcp-chart --version 0.2.0 -n mcp-apis --create-namespace -f values-production.yaml
+helm upgrade --install doctor-api-mcp oci://registry-1.docker.io/alexssantos/doctor-api-mcp-chart --version 0.3.0 -n mcp-apis --create-namespace -f values-production.yaml
 ```
 
 ### Preparar os serviços
@@ -285,4 +285,4 @@ O workflow `.github/workflows/docker-publish.yml` publica:
 - tags SemVer e `sha-<commit>` em releases `v*`;
 - o chart OCI `alexssantos/doctor-api-mcp-chart` em tags `v*`.
 
-Configure os secrets `DOCKERHUB_USERNAME` e `DOCKERHUB_TOKEN` no GitHub e mantenha os repositórios `doctor-api-mcp` e `doctor-api-mcp-chart` públicos no Docker Hub. Uma tag como `v0.2.0` publica imagem e chart com a mesma versão.
+Configure os secrets `DOCKERHUB_USERNAME` e `DOCKERHUB_TOKEN` no GitHub e mantenha os repositórios `doctor-api-mcp` e `doctor-api-mcp-chart` públicos no Docker Hub. Uma tag como `v0.3.0` publica imagem e chart com a mesma versão.
