@@ -8,6 +8,7 @@ using McpApis.McpServer.Engines.Anomalies;
 using McpApis.McpServer.Infrastructure.Options;
 using McpApis.McpServer.Infrastructure.Telemetry;
 using McpApis.McpServer.Providers.Contracts;
+using McpApis.McpServer.Services;
 
 namespace McpApis.McpServer.Engines.Correlation;
 
@@ -66,6 +67,7 @@ public sealed partial class CorrelationEngine(
             evidence, events);
         AddWorkloadState(service, workload, window, evidence, events);
         AddTraces(service, traces.Value ?? [], evidence, events);
+        AddDownstreamFailures(service, traces.Value ?? [], evidence, events);
         AddLogs(service, logs.Value ?? [], evidence, events);
 
         var deduplicated = Deduplicate(events);
@@ -222,7 +224,10 @@ public sealed partial class CorrelationEngine(
         List<Evidence> evidence,
         List<IncidentEvent> events)
     {
+        // The provider returns whole traces; what other services did in them is not
+        // an event of this one.
         var significant = spans
+            .Where(span => IsOwn(service, span))
             .Where(span => span.HasError || span.DurationMilliseconds >= 1000)
             .GroupBy(span => new
             {
@@ -257,6 +262,69 @@ public sealed partial class CorrelationEngine(
                 "traces",
                 $"{count} {group.Key.Type.Replace('_', ' ')} in {group.Key.OperationName}{peer}.",
                 [evidenceId]));
+        }
+    }
+
+    private static bool IsOwn(ServiceIdentity service, NormalizedSpan span) =>
+        NameNormalizer.Normalize(span.ServiceName) ==
+        NameNormalizer.Normalize(service.OtelServiceName ?? service.ServiceName) &&
+        (service.OtelNamespace is null || span.Namespace is null ||
+         service.OtelNamespace.Equals(span.Namespace, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Reports the services below this one where its failed requests failed first:
+    /// error spans without a failed child. The services between only passed it on.
+    /// </summary>
+    private static void AddDownstreamFailures(
+        ServiceIdentity service,
+        IReadOnlyList<NormalizedSpan> spans,
+        List<Evidence> evidence,
+        List<IncidentEvent> events)
+    {
+        var byId = spans.GroupBy(span => (span.TraceId, span.SpanId))
+            .ToDictionary(group => group.Key, group => group.First());
+        var failedParents = spans
+            .Where(span => span.HasError && span.ParentSpanId is not null)
+            .Select(span => (span.TraceId, span.ParentSpanId!))
+            .ToHashSet();
+        // In a trace that is still arriving, the last known failure is not the first one.
+        var settledAt = DateTimeOffset.UtcNow - TraceSelection.ExportDelay;
+        var origins = spans
+            .Where(span => span.StartedAt <= settledAt)
+            .Where(span => span.HasError && !IsOwn(service, span) &&
+                           !failedParents.Contains((span.TraceId, span.SpanId)) && FailedThroughService(span))
+            .GroupBy(span => (span.ServiceName, span.Namespace));
+        foreach (var group in origins)
+        {
+            var first = group.Min(span => span.StartedAt);
+            var id = EventId("traces", $"downstream_errors:{group.Key.Namespace}:{group.Key.ServiceName}", first);
+            var operations = string.Join(", ", group.Select(span => span.OperationName).Distinct().Take(3));
+            var evidenceId = AddEvidence(
+                evidence, id, "traces", "downstream_errors", group.Count(), null, "spans", first,
+                "jaeger_normalized_spans",
+                string.Join(',', group.Select(span => span.TraceId).Distinct().Take(5)));
+            events.Add(new IncidentEvent(
+                id, first, "downstream_errors",
+                new ServiceIdentity(
+                    group.Key.ServiceName, group.Key.Namespace ?? string.Empty, null, null,
+                    group.Key.ServiceName, null, [group.Key.ServiceName]),
+                FindingSeverity.Warning, "traces",
+                $"{group.Count()} failed requests started in {group.Key.ServiceName} ({operations}).",
+                [evidenceId]));
+        }
+
+        bool FailedThroughService(NormalizedSpan span)
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal);
+            var current = span;
+            while (current.ParentSpanId is not null && visited.Add(current.SpanId) &&
+                   byId.TryGetValue((current.TraceId, current.ParentSpanId), out var parent))
+            {
+                if (IsOwn(service, parent))
+                    return parent.HasError;
+                current = parent;
+            }
+            return false;
         }
     }
 

@@ -5,6 +5,8 @@ using McpApis.McpServer.Engines.Dependencies;
 using McpApis.McpServer.Engines.Health;
 using McpApis.McpServer.Engines.Recommendations;
 using McpApis.McpServer.Infrastructure.Telemetry;
+using McpApis.McpServer.Services;
+using McpApis.McpServer.Services.Contracts;
 
 namespace McpApis.McpServer.Engines.RootCause;
 
@@ -22,6 +24,7 @@ public sealed class RootCauseEngine(
     ICorrelationEngine correlationEngine,
     IHealthAnalysisService healthAnalysis,
     IDependencyEngine dependencyEngine,
+    IServiceIdentityResolver resolver,
     IRecommendationEngine recommendationEngine) : IRootCauseEngine
 {
     private static readonly string[] ExpectedSources =
@@ -92,7 +95,7 @@ public sealed class RootCauseEngine(
         return Result(report, sources, evidence, timeline, health, dependencies);
     }
 
-    private static List<Candidate> BuildCandidates(
+    private List<Candidate> BuildCandidates(
         ServiceIdentity service,
         IncidentTimeline timeline,
         HealthReport health,
@@ -113,6 +116,28 @@ public sealed class RootCauseEngine(
         AddWorkloadCandidate("pod_restarts", "target_restart_instability",
             $"Container restart instability in {service.Key} plausibly caused the incident.", 0.65);
 
+        // Where the failed requests failed first, read from the traces themselves.
+        var origins = timeline.Events
+            .Where(item => item.Type == "downstream_errors")
+            .Select(item => (item, node: ResolveOrigin(item.Service)))
+            .Where(origin => origin.node is not null && origin.node.Key != service.Key)
+            .ToArray();
+        foreach (var (item, node) in origins)
+        {
+            var support = item.EvidenceIds
+                .Concat(dependencies.Outbound.Where(edge => edge.Target.Key == node!.Key)
+                    .SelectMany(edge => edge.EvidenceIds))
+                .Where(evidenceIds.Contains).Distinct().ToArray();
+            candidates.Add(new Candidate(
+                $"dependency:{node!.Key}",
+                $"Failed requests of {service.Key} failed first in {node.Key}.",
+                0.84,
+                support,
+                [],
+                dependencies.PotentialBlastRadius
+                    .Append(service.Key).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()));
+        }
+
         var incidentStart = timeline.IncidentStartedAt;
         var deployment = timeline.Events
             .Where(item => item.Source == "deployments" &&
@@ -130,6 +155,9 @@ public sealed class RootCauseEngine(
                 .Where(evidenceIds.Contains).Distinct().ToArray();
             var distance = Math.Max(0, (started - deployment.Timestamp).TotalSeconds);
             var temporalScore = 0.82 - Math.Min(0.17, distance / 1800d * 0.17);
+            // A coincidence in time is weaker than traces that point elsewhere.
+            if (origins.Length > 0)
+                temporalScore -= 0.25;
             candidates.Add(new Candidate(
                 "recent_deployment",
                 $"A recent deployment or scale change in {service.Key} preceded the observed degradation.",
@@ -143,13 +171,13 @@ public sealed class RootCauseEngine(
         foreach (var edge in dependencies.Outbound.Where(edge => edge.Source.Key == service.Key))
         {
             var traceSupport = traceEvents
-                .Where(item => item.Summary.Contains(
-                    edge.Target.ServiceName, StringComparison.OrdinalIgnoreCase))
+                .Where(item => NameNormalizer.Normalize(item.Summary).Contains(
+                    NameNormalizer.Normalize(edge.Target.ServiceName), StringComparison.Ordinal))
                 .SelectMany(item => item.EvidenceIds);
             var support = edge.EvidenceIds.Concat(traceSupport)
                 .Where(evidenceIds.Contains).Distinct().ToArray();
             var hasTraceMatch = traceSupport.Any();
-            var confidence = hasTraceMatch ? 0.72 :
+            var confidence = hasTraceMatch ? origins.Length > 0 ? 0.55 : 0.72 :
                 (edge.ErrorRate ?? 0) >= 0.05 ? 0.62 :
                 (edge.LatencyMilliseconds ?? 0) >= 500 ? 0.58 : 0.38;
             if (support.Length == 0 || confidence < 0.50)
@@ -194,6 +222,15 @@ public sealed class RootCauseEngine(
             .GroupBy(item => item.Id, StringComparer.Ordinal)
             .Select(group => group.OrderByDescending(item => item.BaseConfidence).First())
             .ToList();
+
+        // Not limited to the graph: the origin can be deeper than the requested depth.
+        ServiceIdentity? ResolveOrigin(ServiceIdentity origin)
+        {
+            var byName = resolver.Resolve(origin.ServiceName);
+            return byName.IsResolved
+                ? byName.Identity
+                : resolver.Resolve(origin.ServiceName, origin.Namespace).Identity;
+        }
 
         void AddWorkloadCandidate(
             string eventType,
