@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -14,7 +15,7 @@ public static class ObservabilityExtensions
         string serviceName,
         IConfiguration configuration)
     {
-        var otlpEndpoint = configuration["Otel:Endpoint"] ?? "http://localhost:4317";
+        var otlpEndpoint = configuration["Otel:Endpoint"];
         var captureBody = configuration.GetValue<bool>("Otel:CaptureBody");
 
         services.AddOpenApiTelemetry(serviceName, otlpEndpoint);
@@ -42,7 +43,7 @@ public static class ObservabilityExtensions
     private static IServiceCollection AddOpenApiTelemetry(
         this IServiceCollection services,
         string serviceName,
-        string otlpEndpoint)
+        string? otlpEndpoint)
     {
         services.AddOpenTelemetry()
             .WithTracing(tracing =>
@@ -63,7 +64,12 @@ public static class ObservabilityExtensions
                     .AddEntityFrameworkCoreInstrumentation()
                     .AddOtlpExporter(opts =>
                     {
-                        opts.Endpoint = new Uri(otlpEndpoint);
+                        if (otlpEndpoint is not null)
+                            opts.Endpoint = new Uri(otlpEndpoint);
+                        // Without it, the standard OTEL_EXPORTER_OTLP_* variables apply. HTTP is
+                        // the default there, so every language can share one collector address.
+                        else if (Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_PROTOCOL") is null)
+                            opts.Protocol = OtlpExportProtocol.HttpProtobuf;
                     });
             });
 
