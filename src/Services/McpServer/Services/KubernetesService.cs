@@ -8,14 +8,23 @@ public class KubernetesService : IKubernetesCollector
 {
     private readonly string _namespace;
     private readonly string _stateNamespace;
+    private readonly string[] _namespaces;
     private readonly Kubernetes _client;
 
     /// <param name="namespaceName">Namespace whose workloads are observed.</param>
     /// <param name="stateNamespace">Namespace the server runs in, which holds its state ConfigMap.</param>
-    public KubernetesService(string namespaceName, string? stateNamespace = null)
+    /// <param name="observedNamespaces">Every namespace the inventory tools may list.</param>
+    public KubernetesService(
+        string namespaceName,
+        string? stateNamespace = null,
+        IEnumerable<string>? observedNamespaces = null)
     {
         _namespace = namespaceName;
         _stateNamespace = string.IsNullOrWhiteSpace(stateNamespace) ? namespaceName : stateNamespace;
+        _namespaces = observedNamespaces?
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray() is { Length: > 0 } observed ? observed : [namespaceName];
         var config = KubernetesClientConfiguration.InClusterConfig();
         _client = new Kubernetes(config);
     }
@@ -49,11 +58,12 @@ public class KubernetesService : IKubernetesCollector
 
     public async Task<List<ServiceInfo>> ListServicesAsync(CancellationToken cancellationToken = default)
     {
-        var services = await _client.ListNamespacedServiceAsync(
-            _namespace, cancellationToken: cancellationToken);
-        return services.Items.Select(s => new ServiceInfo
+        var services = await ListEachAsync(async ns => (await _client.ListNamespacedServiceAsync(
+            ns, cancellationToken: cancellationToken)).Items);
+        return services.Select(s => new ServiceInfo
         {
             Name = s.Metadata.Name,
+            Namespace = s.Metadata.NamespaceProperty ?? "",
             Type = s.Spec.Type,
             ClusterIP = s.Spec.ClusterIP,
             Ports = s.Spec.Ports?.Select(p => $"{p.Port}/{p.Protocol}").ToList() ?? []
@@ -62,43 +72,62 @@ public class KubernetesService : IKubernetesCollector
 
     public async Task<List<PodInfo>> ListPodsAsync(CancellationToken cancellationToken = default)
     {
-        var pods = await _client.ListNamespacedPodAsync(
-            _namespace, cancellationToken: cancellationToken);
-        return pods.Items.Select(p => new PodInfo
+        var pods = await ListEachAsync(async ns => (await _client.ListNamespacedPodAsync(
+            ns, cancellationToken: cancellationToken)).Items);
+        return pods.Select(p => new PodInfo
         {
             Name = p.Metadata.Name,
+            Namespace = p.Metadata.NamespaceProperty ?? "",
             Status = p.Status.Phase,
             Ready = p.Status.ContainerStatuses?.All(c => c.Ready) ?? false,
             Restarts = p.Status.ContainerStatuses?.Sum(c => c.RestartCount) ?? 0,
-            App = p.Metadata.Labels != null && p.Metadata.Labels.TryGetValue("app", out var app) ? app : "unknown"
+            App = AppLabels.Select(label => GetDictionaryValue(p.Metadata.Labels, label))
+                .FirstOrDefault(value => value is not null) ?? "unknown"
         }).ToList();
     }
 
     public async Task<List<DeploymentInfo>> ListDeploymentsAsync(CancellationToken cancellationToken = default)
     {
-        var deployments = await _client.ListNamespacedDeploymentAsync(
-            _namespace, cancellationToken: cancellationToken);
-        return deployments.Items.Select(d => new DeploymentInfo
+        var deployments = await ListEachAsync(async ns => (await _client.ListNamespacedDeploymentAsync(
+            ns, cancellationToken: cancellationToken)).Items);
+        return deployments.Select(d => new DeploymentInfo
         {
             Name = d.Metadata.Name,
+            Namespace = d.Metadata.NamespaceProperty ?? "",
             Replicas = d.Spec.Replicas ?? 0,
             ReadyReplicas = d.Status.ReadyReplicas ?? 0,
             Available = d.Status.AvailableReplicas ?? 0
         }).ToList();
     }
 
+    // "app" is the classic label; "helm create" and kustomize write the other one.
+    private static readonly string[] AppLabels = ["app", "app.kubernetes.io/name", "k8s-app"];
+
+    private async Task<List<T>> ListEachAsync<T>(Func<string, Task<IList<T>>> list) =>
+        (await Task.WhenAll(_namespaces.Select(list))).SelectMany(items => items).ToList();
+
     public async Task<HealthStatus> GetHealthAsync(
         string appName,
         string? namespaceName = null,
+        IReadOnlyDictionary<string, string>? selector = null,
         CancellationToken cancellationToken = default)
     {
         if (appName.Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_' or '.')))
             throw new ArgumentException("Application name contains invalid label-selector characters.", nameof(appName));
 
-        var pods = await _client.ListNamespacedPodAsync(
-            namespaceName ?? _namespace,
-            labelSelector: $"app={appName}",
-            cancellationToken: cancellationToken);
+        string[] selectors = selector is { Count: > 0 }
+            ? [BuildLabelSelector(selector)]
+            : AppLabels.Select(label => $"{label}={appName}").ToArray();
+        var pods = new V1PodList { Items = [] };
+        foreach (var labelSelector in selectors)
+        {
+            pods = await _client.ListNamespacedPodAsync(
+                namespaceName ?? _namespace,
+                labelSelector: labelSelector,
+                cancellationToken: cancellationToken);
+            if (pods.Items.Count > 0)
+                break;
+        }
 
         return new HealthStatus
         {
@@ -236,13 +265,8 @@ public class KubernetesService : IKubernetesCollector
         {
             var name = svc.Metadata.Name;
             var ns = svc.Metadata.NamespaceProperty ?? _namespace;
-            // Prefer explicit annotation; fall back to FQDN so the URL is always
-            // resolvable from any namespace within the cluster.
-            var baseUrl = svc.Metadata.Annotations != null
-                && svc.Metadata.Annotations.TryGetValue("mcp-apis/base-url", out var url)
-                ? url
-                : $"http://{name}.{ns}.svc.cluster.local";
-            result[name] = baseUrl;
+            result[name] = GetDictionaryValue(svc.Metadata.Annotations, "mcp-apis/base-url")
+                ?? ClusterUrl(name, ns, SelectHttpPort(svc.Spec.Ports));
         }
         return result;
     }
@@ -282,8 +306,42 @@ public class KubernetesService : IKubernetesCollector
             Annotations = s.Metadata.Annotations is null
                 ? []
                 : new Dictionary<string, string>(s.Metadata.Annotations),
-            Ports = s.Spec.Ports?.Select(p => $"{p.Port}/{p.Protocol}").ToList() ?? []
+            Ports = s.Spec.Ports?.Select(p => $"{p.Port}/{p.Protocol}").ToList() ?? [],
+            HttpPort = SelectHttpPort(s.Spec.Ports)
         };
+
+    /// <summary>Fully qualified, so it resolves from any namespace of the cluster.</summary>
+    public static string ClusterUrl(string name, string namespaceName, int? port)
+    {
+        var scheme = port == 443 ? "https" : "http";
+        var suffix = port is null or 80 or 443 ? string.Empty : $":{port}";
+        return $"{scheme}://{name}.{namespaceName}.svc.cluster.local{suffix}";
+    }
+
+    /// <summary>
+    /// The port that most likely serves the API: one that declares HTTP by name or
+    /// appProtocol, then the conventional ports, then the first that is not known to
+    /// be something else.
+    /// </summary>
+    public static int? SelectHttpPort(IEnumerable<V1ServicePort>? ports) =>
+        ports?
+            .Where(p => p.Protocol is null or "TCP")
+            .Select((port, index) => (port.Port, index, rank: Rank(port)))
+            .OrderBy(item => item.rank)
+            .ThenBy(item => item.index)
+            .Select(item => (int?)item.Port)
+            .FirstOrDefault();
+
+    private static int Rank(V1ServicePort port)
+    {
+        var name = (port.Name ?? string.Empty).ToLowerInvariant();
+        if (name.Contains("metrics") || name.Contains("grpc") || name.Contains("admin"))
+            return 4;
+        if (name is "http" or "web" or "api" || name.StartsWith("http-", StringComparison.Ordinal) ||
+            string.Equals(port.AppProtocol, "http", StringComparison.OrdinalIgnoreCase))
+            return 0;
+        return port.Port is 80 or 8080 ? 1 : port.Port == 443 ? 3 : 2;
+    }
 
     public async Task<List<DeploymentDetail>> ListDeploymentDetailsAllNamespacesAsync(
         CancellationToken cancellationToken = default)
@@ -462,6 +520,7 @@ public class KubernetesService : IKubernetesCollector
 public class ServiceInfo
 {
     public string Name { get; set; } = "";
+    public string Namespace { get; set; } = "";
     public string Type { get; set; } = "";
     public string ClusterIP { get; set; } = "";
     public List<string> Ports { get; set; } = [];
@@ -470,6 +529,7 @@ public class ServiceInfo
 public class PodInfo
 {
     public string Name { get; set; } = "";
+    public string Namespace { get; set; } = "";
     public string Status { get; set; } = "";
     public bool Ready { get; set; }
     public int Restarts { get; set; }
@@ -479,6 +539,7 @@ public class PodInfo
 public class DeploymentInfo
 {
     public string Name { get; set; } = "";
+    public string Namespace { get; set; } = "";
     public int Replicas { get; set; }
     public int ReadyReplicas { get; set; }
     public int Available { get; set; }
@@ -492,6 +553,7 @@ public class ServiceDetail
     public Dictionary<string, string> Labels { get; set; } = [];
     public Dictionary<string, string> Annotations { get; set; } = [];
     public List<string> Ports { get; set; } = [];
+    public int? HttpPort { get; set; }
 }
 
 public class DeploymentDetail

@@ -169,7 +169,8 @@ public sealed class ServiceUrlPolicy(
         var port = parsed.IsDefaultPort ? (parsed.Scheme == "https" ? 443 : 80) : parsed.Port;
         if (!_options.AllowedServicePorts.Contains(port))
         {
-            error = $"Port {port} is not allowed for service discovery.";
+            error = $"Port {port} is not allowed for service discovery. Add it to Security:AllowedServicePorts " +
+                    "(security.allowedServicePorts in the Helm chart).";
             return false;
         }
 

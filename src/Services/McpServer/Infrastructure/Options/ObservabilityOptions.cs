@@ -169,6 +169,7 @@ public sealed class MetricsTemplateOptions
     public const string SectionName = "Observability:Metrics";
 
     public string ServiceLabel { get; init; } = "job";
+    public string NamespaceLabel { get; init; } = "namespace";
     public string RequestDurationCountMetric { get; init; } = "http_server_request_duration_seconds_count";
     public string RequestDurationBucketMetric { get; init; } = "http_server_request_duration_seconds_bucket";
     public string StatusCodeLabel { get; init; } = "http_response_status_code";

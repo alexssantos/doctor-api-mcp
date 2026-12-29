@@ -15,7 +15,7 @@ namespace McpApis.McpServer.Services;
 /// </summary>
 public class ServiceValidator : IServiceValidator
 {
-    private static readonly string[] DefaultOpenApiPaths = ["/openapi/v1.json"];
+    private static readonly string[] DefaultOpenApiPaths = ["/openapi/v1.json", "/openapi.json", "/v3/api-docs"];
 
     private readonly HttpClient _http;
     private readonly ILogger<ServiceValidator> _logger;

@@ -22,20 +22,24 @@ public class TraceRouteTool
 
         // Jaeger service names are case-sensitive; prefer the raw OTel name from
         // the catalog so aliases like "catalogapi" resolve to "CatalogAPI".
+        string? ns = null;
         if (catalog.TryGet(service, out var app) && app.OtelServiceName is not null)
+        {
             service = app.OtelServiceName;
+            ns = app.OtelNamespace;
+        }
 
         limit = Math.Clamp(limit, 1, TraceSelection.SearchDepth);
         List<TraceSpan> spans;
         if (string.IsNullOrWhiteSpace(operation))
         {
-            spans = await TraceSelection.FindRecentAsync(jaeger, service, limit);
+            spans = await TraceSelection.FindRecentAsync(jaeger, service, limit, ns);
         }
         else
         {
-            spans = await TraceSelection.FindForRouteAsync(jaeger, service, operation, limit);
+            spans = await TraceSelection.FindForRouteAsync(jaeger, service, operation, limit, ns);
             if (spans.Count == 0)
-                spans = await jaeger.GetTraceSpansAsync(service, operation, limit);
+                spans = await jaeger.GetTraceSpansAsync(service, operation, limit, namespaceName: ns);
         }
 
         var grouped = spans
@@ -47,6 +51,7 @@ public class TraceRouteTool
                 {
                     s.OperationName,
                     s.ServiceName,
+                    s.Namespace,
                     durationMs = s.Duration / 1000.0,
                     httpMethod = s.Tags.GetValueOrDefault("http.request.method", ""),
                     httpRoute = s.Tags.GetValueOrDefault("http.route", ""),

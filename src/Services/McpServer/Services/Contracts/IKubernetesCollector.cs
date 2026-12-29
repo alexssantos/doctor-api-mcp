@@ -16,6 +16,7 @@ public interface IKubernetesCollector
     Task<HealthStatus> GetHealthAsync(
         string appName,
         string? namespaceName = null,
+        IReadOnlyDictionary<string, string>? selector = null,
         CancellationToken cancellationToken = default);
     Task<WorkloadDetail?> GetWorkloadAsync(
         string namespaceName,

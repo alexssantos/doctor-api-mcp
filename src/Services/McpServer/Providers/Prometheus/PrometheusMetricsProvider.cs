@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using McpApis.McpServer.Domain.Contracts;
 using McpApis.McpServer.Domain.Models;
@@ -132,8 +133,7 @@ public sealed class PrometheusMetricsProvider(
     private Dictionary<MetricSignal, QueryDescriptor> BuildQueries(ServiceIdentity service, TimeWindow window)
     {
         var options = templates.Value;
-        var id = EscapeLabelValue(service.MetricsId ?? service.ServiceName);
-        var selector = $"{options.ServiceLabel}=\"{id}\"";
+        var selector = BuildSelector(service, options);
         var range = $"{Math.Max(60, (int)window.Span.TotalSeconds)}s";
         var count = options.RequestDurationCountMetric;
         var bucket = options.RequestDurationBucketMetric;
@@ -155,10 +155,42 @@ public sealed class PrometheusMetricsProvider(
             [MetricSignal.Availability] = new(
                 $"min({options.AvailabilityMetric}{{{selector}}})", "availability", "ratio", "minimum"),
             [MetricSignal.CpuUsage] = new(
-                $"sum(rate({options.CpuMetric}{{{selector}}}[{range}]))", "cpu_usage", "cores", "rate"),
+                FirstOf(options.CpuMetric, CpuMetrics, metric => $"sum(rate({metric}{{{selector}}}[{range}]))"),
+                "cpu_usage", "cores", "rate"),
             [MetricSignal.MemoryUsage] = new(
-                $"sum({options.MemoryMetric}{{{selector}}})", "memory_usage", "bytes", "sum")
+                FirstOf(options.MemoryMetric, MemoryMetrics, metric => $"sum({metric}{{{selector}}})"),
+                "memory_usage", "bytes", "sum")
         };
+    }
+
+    // Names used by the Prometheus client libraries and by the OTel runtime
+    // instrumentations, tried after the configured one.
+    private static readonly string[] CpuMetrics =
+        ["process_cpu_seconds_total", "process_cpu_time_seconds_total", "jvm_cpu_time_seconds_total"];
+    private static readonly string[] MemoryMetrics =
+        ["process_resident_memory_bytes", "process_memory_usage_bytes", "jvm_memory_used_bytes"];
+
+    private static string FirstOf(string configured, string[] known, Func<string, string> query) =>
+        string.Join(" or ", known.Prepend(configured).Distinct(StringComparer.Ordinal).Select(query));
+
+    /// <summary>
+    /// Matches the scrape job by any name of the service, because each setup derives
+    /// it differently, unless mcp-apis/metrics-id fixes it. The namespace also accepts
+    /// "absent": not every Prometheus adds the label, but where it exists it separates
+    /// services with the same name.
+    /// </summary>
+    public static string BuildSelector(ServiceIdentity service, MetricsTemplateOptions options)
+    {
+        var names = service.MetricsId is not null
+            ? [service.MetricsId]
+            : new[] { service.KubernetesServiceName, service.DeploymentName, service.OtelServiceName, service.ServiceName }
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(name => name!)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+        var pattern = string.Join('|', names.Select(Regex.Escape));
+        return $"{options.ServiceLabel}=~\"{EscapeLabelValue(pattern)}\"," +
+               $"{options.NamespaceLabel}=~\"{EscapeLabelValue(Regex.Escape(service.Namespace))}|\"";
     }
 
     private async Task<Measurement?> QueryPercentileAsync(
@@ -172,11 +204,10 @@ public sealed class PrometheusMetricsProvider(
         try
         {
             var options = templates.Value;
-            var id = EscapeLabelValue(service.MetricsId ?? service.ServiceName);
             var range = $"{Math.Max(60, (int)window.Span.TotalSeconds)}s";
             var query =
                 $"histogram_quantile({percentile.ToString(CultureInfo.InvariantCulture)}, sum by (le) (rate({options.RequestDurationBucketMetric}" +
-                $"{{{options.ServiceLabel}=\"{id}\"}}[{range}]))) * 1000";
+                $"{{{BuildSelector(service, options)}}}[{range}]))) * 1000";
             var result = await collector.QueryAsync(query, cancellationToken);
             return ParseInstant(result, name, "ms", name.Replace("latency_", string.Empty));
         }

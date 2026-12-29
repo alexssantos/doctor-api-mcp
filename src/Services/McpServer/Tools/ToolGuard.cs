@@ -13,7 +13,19 @@ public static class ToolGuard
 {
     public static bool EnsureEnabled(IApplicationCatalog catalog, string nameOrAlias, out string errorJson)
     {
-        if (catalog.TryGet(nameOrAlias, out var app) && !app.Enabled)
+        var resolution = catalog.Resolve(nameOrAlias);
+        if (resolution.Status == CatalogResolutionStatus.Ambiguous)
+        {
+            errorJson = JsonSerializer.Serialize(new
+            {
+                error = $"Application '{nameOrAlias}' exists in several namespaces.",
+                hint = "Repeat the call with 'namespace/name'.",
+                candidates = resolution.Candidates.Select(a => $"{a.Namespace}/{a.Name}")
+            }, new JsonSerializerOptions { WriteIndented = true });
+            return false;
+        }
+
+        if (resolution.Application is { Enabled: false } app)
         {
             errorJson = JsonSerializer.Serialize(new
             {

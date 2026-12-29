@@ -21,13 +21,15 @@ public class GetHealthTool
         // Use the discovered app's own label/namespace when known so lookups work
         // for applications living outside the MCP server's namespace.
         string? ns = null;
+        IReadOnlyDictionary<string, string>? selector = null;
         if (catalog.TryGet(appName, out var app))
         {
             appName = app.DeploymentName ?? app.KubernetesServiceName ?? appName;
             ns = app.Namespace;
+            selector = app.Selector;
         }
 
-        var health = await k8s.GetHealthAsync(appName, ns);
+        var health = await k8s.GetHealthAsync(appName, ns, selector);
 
         return JsonSerializer.Serialize(health, new JsonSerializerOptions { WriteIndented = true });
     }

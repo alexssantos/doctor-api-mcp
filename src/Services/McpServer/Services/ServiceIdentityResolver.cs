@@ -60,8 +60,9 @@ public sealed class ServiceIdentityResolver(
             app.DeploymentName,
             app.KubernetesServiceName,
             app.OtelServiceName,
-            app.MetricsId ?? app.Name,
-            aliases);
+            app.MetricsId,
+            aliases,
+            app.OtelNamespace);
         return new ServiceResolution(
             ServiceResolutionStatus.Resolved, identity, app, [FormatCandidate(app)], null);
     }

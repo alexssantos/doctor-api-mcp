@@ -22,12 +22,6 @@ data:
   DataSources__Prometheus__BaseUrl: "http://prometheus.mcp-apis.svc.cluster.local:9090"
   DataSources__Loki__BaseUrl: "http://loki.mcp-apis.svc.cluster.local:3100"
   DataSources__Kubernetes__Namespace: "mcp-apis"
-  # OpenAPI spec paths probed in order — first 200 response wins
-  DataSources__OpenApiSpecPaths__0: "/openapi/v1.json"
-  DataSources__OpenApiSpecPaths__1: "/openapi/v2.json"
-  DataSources__OpenApiSpecPaths__2: "/swagger/v1/swagger.json"
-  DataSources__OpenApiSpecPaths__3: "/api/v1/openapi.json"
-  DataSources__OpenApiSpecPaths__4: "/api-docs/v1.json"
   # Indexed services — use FQDNs to reach services across namespaces:
   #   http://<service>.<namespace>.svc.cluster.local
   # Short names (http://<service>) only resolve within the same namespace.

@@ -272,7 +272,8 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
             if (candidate.Service is not null)
             {
                 candidate.BaseUrl = candidate.Service.Annotations.GetValueOrDefault("mcp-apis/base-url")
-                    ?? $"http://{candidate.Service.Name}.{candidate.Service.Namespace}.svc.cluster.local";
+                    ?? KubernetesService.ClusterUrl(
+                        candidate.Service.Name, candidate.Service.Namespace, candidate.Service.HttpPort);
                 candidate.HasReadyEndpoints =
                     readyEndpoints.Contains($"{candidate.Service.Namespace}/{candidate.Service.Name}");
 
@@ -295,17 +296,19 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
         List<AppCandidate> candidates,
         HashSet<string> excludeApps,
         List<string> warnings,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool addUnmatched = true)
     {
         var excludeOtel = GetList("Discovery:ExcludeOtelServices", DefaultExcludeOtelServices)
             .Select(NameNormalizer.Normalize)
             .ToHashSet(StringComparer.Ordinal);
 
+        using var scope = _scopeFactory.CreateScope();
+        IJaegerCollector jaeger;
         List<string> otelServices;
         try
         {
-            using var scope = _scopeFactory.CreateScope();
-            var jaeger = scope.ServiceProvider.GetRequiredService<IJaegerCollector>();
+            jaeger = scope.ServiceProvider.GetRequiredService<IJaegerCollector>();
             otelServices = await jaeger.GetServicesAsync(cancellationToken);
         }
         catch (Exception ex)
@@ -324,7 +327,8 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
             var annotated = candidates.Where(c =>
                     c.Service?.Annotations.GetValueOrDefault("mcp-apis/otel-service-name") == otelName)
                 .ToArray();
-            var normalizedMatches = candidates.Where(c => c.CanonicalKey == normalized).ToArray();
+            var normalizedMatches = candidates
+                .Where(c => NameNormalizer.Normalize(c.CanonicalKey) == normalized).ToArray();
             var matches = annotated.Length > 0 ? annotated : normalizedMatches;
 
             if (matches.Length == 1)
@@ -335,9 +339,24 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
             }
             else if (matches.Length > 1)
             {
+                if (await ReportsNamespaceAsync(jaeger, otelName, cancellationToken))
+                {
+                    foreach (var match in matches)
+                    {
+                        match.OtelServiceName = otelName;
+                        match.OtelNamespace = match.Namespace;
+                        match.Sources |= DiscoverySources.OpenTelemetry;
+                    }
+                    continue;
+                }
                 warnings.Add(
                     $"OTel service '{otelName}' matches multiple namespaces " +
-                    $"({string.Join(", ", matches.Select(m => m.Namespace))}); add mcp-apis/otel-service-name explicitly.");
+                    $"({string.Join(", ", matches.Select(m => m.Namespace))}); add the resource attribute " +
+                    "service.namespace or k8s.namespace.name to its traces, or mcp-apis/otel-service-name to the Services.");
+            }
+            else if (!addUnmatched)
+            {
+                continue;
             }
             else if (_security.AllowedNamespaces.Length == 1)
             {
@@ -354,6 +373,21 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                 warnings.Add(
                     $"OTel-only service '{otelName}' has no namespace identity and was ignored in multi-namespace mode.");
             }
+        }
+    }
+
+    private static async Task<bool> ReportsNamespaceAsync(
+        IJaegerCollector jaeger, string otelName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var spans = await jaeger.GetTraceSpansAsync(
+                otelName, limit: 20, cancellationToken: cancellationToken);
+            return spans.Any(span => span.ServiceName == otelName && span.Namespace is not null);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
         }
     }
 
@@ -381,6 +415,7 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                     CanonicalKey = normalized,
                     Namespace = namespaceFromUrl ??
                                 (_security.AllowedNamespaces.Length == 1 ? _security.AllowedNamespaces[0] : null),
+                    KubernetesServiceNameOverride = TryGetServiceFromClusterUrl(url),
                     Sources = DiscoverySources.Config,
                     ConfigUrl = url,
                     BaseUrl = url,
@@ -426,6 +461,7 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                     CanonicalKey = alias,
                     Namespace = TryGetNamespaceFromClusterUrl(url) ??
                                 (_security.AllowedNamespaces.Length == 1 ? _security.AllowedNamespaces[0] : null),
+                    KubernetesServiceNameOverride = TryGetServiceFromClusterUrl(url),
                     Sources = DiscoverySources.Config,
                     BaseUrl = url,
                     DefaultEnabled = true
@@ -458,7 +494,10 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
             }
         }
 
-        return [.. merged.Values];
+        // The environment-variable alias of a service is rarely its name in Jaeger.
+        var candidates = merged.Values.ToList();
+        await AttachOtelAsync(candidates, [], warnings, cancellationToken, addUnmatched: false);
+        return candidates;
     }
 
     private IEnumerable<(string Alias, string Url)> ReadConfigServices(List<string> warnings)
@@ -518,6 +557,11 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                     else
                         _validationCache.TryRemove(cacheKey, out _);
                 }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    candidate.OpenApi = new OpenApiInfo(
+                        false, null, [$"{candidate.BaseUrl} did not answer in time."]);
+                }
                 catch (Exception ex)
                 {
                     candidate.OpenApi = new OpenApiInfo(false, null, [$"Validation error: {ex.Message}"]);
@@ -563,14 +607,19 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
     private int GetInt(string key, int fallback) =>
         int.TryParse(_config[key], out var value) ? value : fallback;
 
-    private static string? TryGetNamespaceFromClusterUrl(string value)
+    private static string? TryGetNamespaceFromClusterUrl(string value) => ClusterHostLabel(value, 1);
+
+    private static string? TryGetServiceFromClusterUrl(string value) => ClusterHostLabel(value, 2);
+
+    /// <summary>Reads the label before ".svc" in service.namespace.svc.cluster.local.</summary>
+    private static string? ClusterHostLabel(string value, int distance)
     {
         if (!Uri.TryCreate(value, UriKind.Absolute, out var uri))
             return null;
         var labels = uri.DnsSafeHost.Split('.', StringSplitOptions.RemoveEmptyEntries);
         var svcIndex = Array.FindIndex(labels, label =>
             label.Equals("svc", StringComparison.OrdinalIgnoreCase));
-        return svcIndex > 0 ? labels[svcIndex - 1] : null;
+        return svcIndex >= distance ? labels[svcIndex - distance] : null;
     }
 
     /// <summary>Mutable working entry for a single application while a scan assembles its sources.</summary>
@@ -584,6 +633,7 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
         public ServiceDetail? Service { get; set; }
         public string? KubernetesServiceNameOverride { get; set; }
         public string? OtelServiceName { get; set; }
+        public string? OtelNamespace { get; set; }
         public DiscoverySources Sources { get; set; }
         public string? BaseUrl { get; set; }
         public string? ConfigUrl { get; set; }
@@ -641,7 +691,8 @@ public class DiscoveryOrchestrator : IDiscoveryOrchestrator
                 DeploymentName = DeploymentName,
                 KubernetesServiceName = Service?.Name ?? KubernetesServiceNameOverride,
                 OtelServiceName = OtelServiceName,
-                MetricsId = annotations.GetValueOrDefault("mcp-apis/metrics-id") ?? CanonicalKey,
+                OtelNamespace = OtelNamespace,
+                MetricsId = annotations.GetValueOrDefault("mcp-apis/metrics-id"),
                 BaseUrl = BaseUrl?.TrimEnd('/'),
                 Selector = Service?.Selector is { Count: > 0 }
                     ? new Dictionary<string, string>(Service.Selector)
