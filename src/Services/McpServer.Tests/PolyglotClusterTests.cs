@@ -6,7 +6,14 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using McpApis.McpServer.Domain.Contracts;
 using McpApis.McpServer.Domain.Models;
+using McpApis.McpServer.Engines.Anomalies;
+using McpApis.McpServer.Engines.Correlation;
+using McpApis.McpServer.Engines.Dependencies;
+using McpApis.McpServer.Engines.Health;
+using McpApis.McpServer.Engines.Recommendations;
+using McpApis.McpServer.Engines.RootCause;
 using McpApis.McpServer.Infrastructure.Options;
+using McpApis.McpServer.Providers.Contracts;
 using McpApis.McpServer.Providers.Jaeger;
 using McpApis.McpServer.Providers.Loki;
 using McpApis.McpServer.Providers.Prometheus;
@@ -119,6 +126,25 @@ public sealed class PolyglotClusterTests
     }
 
     [Fact]
+    public async Task Same_names_in_two_namespaces_keep_separate_dependencies()
+    {
+        var catalog = SharedCatalog();
+        var resolver = Resolver(catalog);
+        var engine = new DependencyEngine(
+            new FakeTraces(
+                [Failed("root", null, "portal-api", "green"), Failed("child", "root", "tax-api", "green")],
+                [new DependencyObservation("portal-api", "tax-api", Now, 9, 0, null, "fixture", [])]),
+            catalog, resolver, Options.Create(new ObservabilityLimitsOptions()));
+
+        var result = await engine.AnalyzeAsync(resolver.Resolve("portal-api", "green").Identity!, Window, 4);
+
+        var edge = Assert.Single(result.Data.Outbound);
+        Assert.Equal("green/taxapi", edge.Target.Key);
+        Assert.Equal(1, edge.ErrorRate);
+        Assert.DoesNotContain(result.Data.Nodes, node => node.Namespace == "blue");
+    }
+
+    [Fact]
     public void Ambiguous_name_asks_for_the_namespace_instead_of_answering_for_any()
     {
         var catalog = SharedCatalog();
@@ -128,6 +154,62 @@ public sealed class PolyglotClusterTests
         Assert.True(ToolGuard.EnsureEnabled(catalog, "green/tax-api", out _));
     }
 
+    [Fact]
+    public async Task Failure_is_attributed_to_the_deepest_service_that_failed()
+    {
+        // gateway -> card -> fraud: only fraud is broken, the others pass it on.
+        NormalizedSpan[] spans =
+        [
+            Failed("1", null, "gateway-api"), Failed("2", "1", "gateway-api"),
+            Failed("3", "2", "card-api"), Failed("4", "3", "card-api"),
+            Failed("5", "4", "fraud-api")
+        ];
+        var gateway = Identity("gatewayapi", "edge", "gateway-api");
+        var card = Identity("cardapi", "core", "card-api");
+        var fraud = Identity("fraudapi", "edge", "fraud-api");
+
+        var upstream = await Timeline(gateway, spans);
+        var leaf = await Timeline(fraud, spans);
+
+        var origin = Assert.Single(upstream.Data.Events, item => item.Type == "downstream_errors");
+        Assert.Equal("fraud-api", origin.Service.ServiceName);
+        Assert.DoesNotContain(leaf.Data.Events, item => item.Type == "downstream_errors");
+        Assert.Equal(1, Assert.Single(leaf.Data.Events, item => item.Type == "trace_errors").Summary[0] - '0');
+
+        DependencyEdge Edge(ServiceIdentity from, ServiceIdentity to) =>
+            new(from, to, "service_call", Now, 1, null, null, [], false, true);
+        var graph = new DependencyGraph(
+            // The requested depth ends before the service that broke.
+            gateway, 1, [gateway, card], [], [Edge(gateway, card)], [], [], []);
+        var catalog = new ApplicationCatalog();
+        catalog.ReplaceSnapshot([App("fraud-api", "edge"), App("card-api", "core")], TimeSpan.FromMinutes(5));
+        var engine = new RootCauseEngine(
+            new FixedCorrelation(upstream),
+            new FixedHealth(new AnalysisResult<HealthReport>(
+                new HealthReport(HealthState.Critical, 20, 1, [], [], Now), [], [], [])),
+            new FixedDependencies(new AnalysisResult<DependencyGraph>(graph, [], [], [])),
+            new ServiceIdentityResolver(
+                catalog, Options.Create(new SecurityOptions { AllowedNamespaces = ["edge", "core"] })),
+            new RecommendationEngine());
+
+        var report = await engine.AnalyzeAsync(gateway, new Dictionary<string, string>(), Window, 4);
+
+        Assert.Equal("dependency:edge/fraudapi", report.Data.PrimaryHypothesis?.Id);
+    }
+
+    private static Task<AnalysisResult<IncidentTimeline>> Timeline(
+        ServiceIdentity service, IReadOnlyList<NormalizedSpan> spans) =>
+        new CorrelationEngine(
+            new QuietAnomalies(), new QuietKubernetes(), new FakeTraces(spans, []), new QuietLogs(),
+            // A deployment just before the failure must not outweigh the traces.
+            new FixedDeployments([new DeploymentChange(
+                "deploy", Now.AddMinutes(-6), "version_change", "New image.", "2", "gateway:2", [])]),
+            Options.Create(new ObservabilityLimitsOptions()))
+            .BuildTimelineAsync(service, new Dictionary<string, string>(), Window);
+
+    private static NormalizedSpan Failed(string id, string? parent, string service, string? ns = null) => new(
+        "trace", id, parent, service, "GET", Now.AddMinutes(-5), 5, "ERROR", true, null,
+        new Dictionary<string, string>(), [], false, ns);
 
     private static ServiceIdentity Identity(string name, string ns, string? native = null) =>
         new(name, ns, native ?? name, native ?? name, native ?? name, null, [name]);
@@ -151,6 +233,9 @@ public sealed class PolyglotClusterTests
         return catalog;
     }
 
+    private static ServiceIdentityResolver Resolver(IApplicationCatalog catalog) =>
+        new(catalog, Options.Create(new SecurityOptions { AllowedNamespaces = ["blue", "green"] }));
+
     private static HttpClient Client(Func<Uri, string> respond) =>
         new(new StubHandler(respond)) { BaseAddress = new Uri("http://stub/") };
 
@@ -162,5 +247,78 @@ public sealed class PolyglotClusterTests
             {
                 Content = new StringContent(respond(request.RequestUri!), Encoding.UTF8, "application/json")
             });
+    }
+
+    private static Task<ProviderResult<T>> Available<T>(string source, T value) =>
+        Task.FromResult(ProviderResult<T>.Available(source, value, Now, 1));
+
+    private sealed class FakeTraces(
+        IReadOnlyList<NormalizedSpan> spans, IReadOnlyList<DependencyObservation> graph) : ITraceProvider
+    {
+        public Task<ProviderResult<IReadOnlyList<NormalizedSpan>>> GetSpansAsync(
+            ServiceIdentity service, TimeWindow window, int maxTraces, CancellationToken cancellationToken = default) =>
+            Available("traces", spans);
+
+        public Task<ProviderResult<IReadOnlyList<DependencyObservation>>> GetDependenciesAsync(
+            TimeWindow window, CancellationToken cancellationToken = default) => Available("traces", graph);
+    }
+
+    private sealed class QuietAnomalies : IAnomalyEngine
+    {
+        public Task<AnalysisResult<AnomalyReport>> DetectAsync(
+            ServiceIdentity service, TimeWindow window, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AnalysisResult<AnomalyReport>(
+                new AnomalyReport(AnalysisConclusion.NotDetected, [], Now), [], [], []));
+    }
+
+    private sealed class QuietKubernetes : IKubernetesProvider
+    {
+        public Task<ProviderResult<KubernetesWorkloadState>> GetWorkloadStateAsync(
+            ServiceIdentity service, IReadOnlyDictionary<string, string> selector,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(ProviderResult<KubernetesWorkloadState>.Unavailable("kubernetes", 0, "fixture"));
+
+        public Task<ProviderResult<IReadOnlyList<KubernetesEventRecord>>> GetEventsAsync(
+            ServiceIdentity service, TimeWindow window, CancellationToken cancellationToken = default) =>
+            Available<IReadOnlyList<KubernetesEventRecord>>("events", []);
+    }
+
+    private sealed class QuietLogs : ILogsProvider
+    {
+        public Task<ProviderResult<IReadOnlyList<LogPattern>>> GetErrorPatternsAsync(
+            ServiceIdentity service, TimeWindow window, int limit, CancellationToken cancellationToken = default) =>
+            Available<IReadOnlyList<LogPattern>>("logs", []);
+
+        public Task<ProviderResult<IReadOnlyList<LogPattern>>> FindByTraceIdAsync(
+            ServiceIdentity service, string traceId, TimeWindow window, int limit,
+            CancellationToken cancellationToken = default) => Available<IReadOnlyList<LogPattern>>("logs", []);
+    }
+
+    private sealed class FixedDeployments(IReadOnlyList<DeploymentChange> changes) : IDeploymentEventProvider
+    {
+        public Task<ProviderResult<IReadOnlyList<DeploymentChange>>> GetChangesAsync(
+            ServiceIdentity service, TimeWindow window, CancellationToken cancellationToken = default) =>
+            Available("deployments", changes);
+    }
+
+    private sealed class FixedCorrelation(AnalysisResult<IncidentTimeline> result) : ICorrelationEngine
+    {
+        public Task<AnalysisResult<IncidentTimeline>> BuildTimelineAsync(
+            ServiceIdentity service, IReadOnlyDictionary<string, string> selector, TimeWindow window,
+            CancellationToken cancellationToken = default) => Task.FromResult(result);
+    }
+
+    private sealed class FixedHealth(AnalysisResult<HealthReport> result) : IHealthAnalysisService
+    {
+        public Task<AnalysisResult<HealthReport>> EvaluateAsync(
+            ServiceIdentity service, IReadOnlyDictionary<string, string> selector, TimeWindow window,
+            CancellationToken cancellationToken = default) => Task.FromResult(result);
+    }
+
+    private sealed class FixedDependencies(AnalysisResult<DependencyGraph> result) : IDependencyEngine
+    {
+        public Task<AnalysisResult<DependencyGraph>> AnalyzeAsync(
+            ServiceIdentity root, TimeWindow window, int depth,
+            CancellationToken cancellationToken = default) => Task.FromResult(result);
     }
 }

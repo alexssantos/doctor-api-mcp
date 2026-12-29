@@ -35,6 +35,7 @@ public sealed class DependencyEngine(
         var observed = await traceProvider.GetDependenciesAsync(window, cancellationToken);
         var evidence = new List<Evidence>();
         var candidates = new List<EdgeCandidate>();
+        var sharedNames = false;
 
         if (observed.Value is not null)
         {
@@ -42,6 +43,8 @@ public sealed class DependencyEngine(
             {
                 var source = resolver.Resolve(item.SourceService);
                 var target = resolver.Resolve(item.TargetService);
+                sharedNames |= source.Status == ServiceResolutionStatus.Ambiguous ||
+                               target.Status == ServiceResolutionStatus.Ambiguous;
                 if (!source.IsResolved || !target.IsResolved)
                     continue;
                 candidates.Add(new EdgeCandidate(
@@ -49,6 +52,16 @@ public sealed class DependencyEngine(
                     item.CallCount, item.ErrorCount,
                     item.AverageLatencyMilliseconds, Observed: true, Declared: false));
             }
+        }
+
+        // Jaeger's graph has no namespaces, so it cannot tell services with the same
+        // name apart; the spans of the root's own traces can.
+        ProviderResult<IReadOnlyList<NormalizedSpan>>? spans = null;
+        if (sharedNames)
+        {
+            spans = await traceProvider.GetSpansAsync(
+                root, window, limits.Value.MaxTraces, cancellationToken);
+            candidates.AddRange(EdgesFromSpans(spans.Value ?? []));
         }
 
         foreach (var app in catalog.GetAll().Where(a => a.Enabled && a.DeclaredDependencies.Count > 0))
@@ -106,7 +119,29 @@ public sealed class DependencyEngine(
             graph,
             [observed.ToSourceStatus(), catalogSource],
             evidence,
-            observed.Warnings);
+            observed.Warnings.Concat(spans?.Warnings ?? []).Distinct().ToArray());
+    }
+
+    private IEnumerable<EdgeCandidate> EdgesFromSpans(IReadOnlyList<NormalizedSpan> spans)
+    {
+        var byId = spans.GroupBy(span => (span.TraceId, span.SpanId))
+            .ToDictionary(group => group.Key, group => group.First());
+        foreach (var span in spans)
+        {
+            if (span.ParentSpanId is null ||
+                !byId.TryGetValue((span.TraceId, span.ParentSpanId), out var parent) ||
+                (parent.ServiceName == span.ServiceName && parent.Namespace == span.Namespace))
+                continue;
+            // Edges between unique names already came from the graph.
+            if (resolver.Resolve(parent.ServiceName).IsResolved && resolver.Resolve(span.ServiceName).IsResolved)
+                continue;
+            var source = resolver.Resolve(parent.ServiceName, parent.Namespace);
+            var target = resolver.Resolve(span.ServiceName, span.Namespace);
+            if (source.IsResolved && target.IsResolved)
+                yield return new EdgeCandidate(
+                    source.Identity!, target.Identity!, span.StartedAt, 1, span.HasError ? 1 : 0,
+                    span.DurationMilliseconds, Observed: true, Declared: false);
+        }
     }
 
     private static DependencyEdge Merge(IEnumerable<EdgeCandidate> group, List<Evidence> evidence)

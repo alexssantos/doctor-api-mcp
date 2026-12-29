@@ -57,6 +57,7 @@ public sealed class RootCauseAndSystemHealthTests
             new FakeHealthAnalysis(healthResult),
             new FakeDependencyEngine(new AnalysisResult<DependencyGraph>(
                 graph, [Status("traces")], [], [])),
+            new ServiceIdentityResolver(new ApplicationCatalog(), Options.Create(new SecurityOptions())),
             new RecommendationEngine());
 
         var result = await engine.AnalyzeAsync(
@@ -104,6 +105,7 @@ public sealed class RootCauseAndSystemHealthTests
             new FakeHealthAnalysis(unavailableHealth),
             new FakeDependencyEngine(new AnalysisResult<DependencyGraph>(
                 EmptyGraph(), [Unavailable("traces")], [], [])),
+            new ServiceIdentityResolver(new ApplicationCatalog(), Options.Create(new SecurityOptions())),
             new RecommendationEngine());
 
         var result = await engine.AnalyzeAsync(
