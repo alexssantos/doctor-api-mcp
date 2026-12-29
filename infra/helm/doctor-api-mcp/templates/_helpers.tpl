@@ -77,3 +77,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
   {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* Cluster-scoped names carry the namespace, so each namespace can hold its own release. */}}
+{{- define "doctor-api-mcp.clusterRoleName" -}}
+{{- printf "%s-%s" .Release.Namespace (include "doctor-api-mcp.fullname" .) | trunc 253 | trimSuffix "-" -}}
+{{- end -}}

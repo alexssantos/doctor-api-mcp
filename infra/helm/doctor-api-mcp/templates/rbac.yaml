@@ -4,7 +4,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: {{ include "doctor-api-mcp.fullname" . }}
+  name: {{ include "doctor-api-mcp.clusterRoleName" . }}
   labels:
     {{- include "doctor-api-mcp.labels" . | nindent 4 }}
 rules:
@@ -26,7 +26,7 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: {{ include "doctor-api-mcp.fullname" . }}
+  name: {{ include "doctor-api-mcp.clusterRoleName" . }}
   labels:
     {{- include "doctor-api-mcp.labels" . | nindent 4 }}
 subjects:
@@ -35,7 +35,7 @@ subjects:
     namespace: {{ .Release.Namespace }}
 roleRef:
   kind: ClusterRole
-  name: {{ include "doctor-api-mcp.fullname" . }}
+  name: {{ include "doctor-api-mcp.clusterRoleName" . }}
   apiGroup: rbac.authorization.k8s.io
 {{- end }}
 {{- if or (eq $scope "namespace") $configMapState }}

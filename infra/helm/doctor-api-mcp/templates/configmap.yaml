@@ -41,7 +41,7 @@ data:
   {{- range $index, $value := .Values.discovery.excludeNamespaces }}
   Discovery__ExcludeNamespaces__{{ $index }}: {{ $value | quote }}
   {{- end }}
-  {{- range $index, $value := .Values.discovery.excludeApps }}
+  {{- range $index, $value := append .Values.discovery.excludeApps (include "doctor-api-mcp.fullname" .) }}
   Discovery__ExcludeApps__{{ $index }}: {{ $value | quote }}
   {{- end }}
   {{- range $index, $value := .Values.discovery.excludeOtelServices }}
