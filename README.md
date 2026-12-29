@@ -482,6 +482,8 @@ info: Service discovery complete. 1 service(s) registered: precoapi
 
 ### Requisitos mínimos de uma API para ser indexada
 
+> **Go, Node, Python, Java ou .NET?** O [guia de preparação](instrumentation/README.md) mostra o passo a passo, com um pacote pronto para cada linguagem.
+
 Para que qualquer serviço passe na validação e seja exposto pelas tools do MCP, ele deve oferecer:
 
 | Endpoint                           | Requisito                                                              |
@@ -508,7 +510,7 @@ Se o serviço expõe a spec em outro caminho (ex: `/swagger/v1/swagger.json`), b
 |------------------------------------------|------------------------|-----------------------------------------------------------------|
 | `DataSources__Jaeger__BaseUrl`           | `http://jaeger:16686`  | URL da API REST do Jaeger                                       |
 | `DataSources__Kubernetes__Namespace`     | `mcp-apis`             | Namespace onde o McpServer roda (estado + health padrão)        |
-| `DataSources__OpenApiSpecPaths__0..N`    | `/openapi/v1.json`     | Caminhos candidatos para spec OpenAPI (primeiro 200 vence)      |
+| `DataSources__OpenApiSpecPaths__0..N`    | `/openapi/v1.json`, `/openapi.json`, `/v3/api-docs`, `/swagger/v1/swagger.json` e outros | Caminhos candidatos para spec OpenAPI (primeiro 200 vence) |
 | `Discovery__Mode`                        | `Auto`                 | Fonte de descoberta: `Auto`, `Config`, `Kubernetes` ou `Both`   |
 | `Discovery__KubernetesLabel`             | `mcp-apis/indexed`     | Label K8s de opt-in (`true`) / hard-off (`false`)               |
 | `Discovery__RescanSeconds`               | `60`                   | Intervalo do re-scan periódico (`0` = só startup + manual)      |
