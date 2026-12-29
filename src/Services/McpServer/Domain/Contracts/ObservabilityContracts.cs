@@ -66,7 +66,8 @@ public sealed record ServiceIdentity(
     string? KubernetesServiceName,
     string? OtelServiceName,
     string? MetricsId,
-    IReadOnlyList<string> Aliases)
+    IReadOnlyList<string> Aliases,
+    [property: JsonIgnore] string? OtelNamespace = null)
 {
     [JsonIgnore]
     public string Key => $"{Namespace}/{ServiceName}";

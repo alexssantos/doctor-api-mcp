@@ -7,6 +7,7 @@ using McpApis.McpServer.Domain.Models;
 using McpApis.McpServer.Infrastructure.Options;
 using McpApis.McpServer.Infrastructure.Telemetry;
 using McpApis.McpServer.Providers.Contracts;
+using McpApis.McpServer.Services;
 using McpApis.McpServer.Services.Contracts;
 
 namespace McpApis.McpServer.Providers.Jaeger;
@@ -43,12 +44,7 @@ public sealed class JaegerTraceProvider(
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(limits.Value.ProviderTimeoutSeconds));
             var capped = Math.Clamp(maxTraces, 1, limits.Value.MaxTraces);
-            var raw = await collector.GetTraceSpansAsync(
-                service.OtelServiceName ?? service.ServiceName,
-                limit: capped,
-                start: window.From,
-                end: window.To,
-                cancellationToken: timeout.Token);
+            var raw = await ReadWindowAsync(service, window, capped, timeout.Token);
 
             var normalized = raw.Take(limits.Value.MaxSpans).Select(span =>
             {
@@ -75,7 +71,8 @@ public sealed class JaegerTraceProvider(
                     peer,
                     attributes,
                     span.Events.Select(e => SensitiveDataRedactor.Redact(e, SensitiveFields)).ToArray(),
-                    span.Tags.Count != attributes.Count);
+                    span.Tags.Count != attributes.Count,
+                    span.Namespace);
             }).ToArray();
 
             var elapsed = Stopwatch.GetElapsedTime(started);
@@ -101,6 +98,35 @@ public sealed class JaegerTraceProvider(
             return ProviderResult<IReadOnlyList<NormalizedSpan>>.Unavailable(
                 "traces", (long)elapsed.TotalMilliseconds, Describe(ex));
         }
+    }
+
+    /// <summary>
+    /// Under constant traffic the newest traces are all incomplete, because the
+    /// services export in batches. Most of the budget goes to traces old enough to be
+    /// whole, and the rest to the newest ones, so a failure that just began still shows.
+    /// </summary>
+    private async Task<List<TraceSpan>> ReadWindowAsync(
+        ServiceIdentity service, TimeWindow window, int maxTraces, CancellationToken cancellationToken)
+    {
+        var settledAt = DateTimeOffset.UtcNow - TraceSelection.ExportDelay;
+        if (window.To <= settledAt || window.From >= settledAt || maxTraces < 2)
+            return await ReadAsync(window.From, window.To, maxTraces);
+
+        var fresh = Math.Max(1, maxTraces / 5);
+        var batches = await Task.WhenAll(
+            ReadAsync(window.From, settledAt, maxTraces - fresh),
+            ReadAsync(settledAt, window.To, fresh));
+        return batches.SelectMany(spans => spans)
+            .DistinctBy(span => (span.TraceId, span.SpanId)).ToList();
+
+        Task<List<TraceSpan>> ReadAsync(DateTimeOffset start, DateTimeOffset end, int limit) =>
+            collector.GetTraceSpansAsync(
+                service.OtelServiceName ?? service.ServiceName,
+                limit: limit,
+                start: start,
+                end: end,
+                namespaceName: service.OtelNamespace,
+                cancellationToken: cancellationToken);
     }
 
     public async Task<ProviderResult<IReadOnlyList<DependencyObservation>>> GetDependenciesAsync(

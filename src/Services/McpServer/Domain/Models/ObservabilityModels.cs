@@ -123,7 +123,8 @@ public sealed record NormalizedSpan(
     string? PeerService,
     IReadOnlyDictionary<string, string> Attributes,
     IReadOnlyList<string> Events,
-    bool Redacted);
+    bool Redacted,
+    string? Namespace = null);
 
 public sealed record DependencyObservation(
     string SourceService,

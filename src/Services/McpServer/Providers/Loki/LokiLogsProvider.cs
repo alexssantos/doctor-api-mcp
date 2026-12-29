@@ -41,6 +41,7 @@ public sealed partial class LokiLogsProvider(
             window,
             Math.Clamp(limit, 1, limits.Value.MaxLogs),
             " |~ \"(?i)(error|exception|fail|fatal|timeout|warn)\"",
+            errorsOnly: true,
             cancellationToken);
 
     public Task<ProviderResult<IReadOnlyList<LogPattern>>> FindByTraceIdAsync(
@@ -61,6 +62,7 @@ public sealed partial class LokiLogsProvider(
             window,
             Math.Clamp(limit, 1, limits.Value.MaxLogs),
             $" |= \"{traceId.ToLowerInvariant()}\"",
+            errorsOnly: false,
             cancellationToken);
     }
 
@@ -69,6 +71,7 @@ public sealed partial class LokiLogsProvider(
         TimeWindow window,
         int limit,
         string lineFilter,
+        bool errorsOnly,
         CancellationToken cancellationToken)
     {
         var started = Stopwatch.GetTimestamp();
@@ -92,7 +95,7 @@ public sealed partial class LokiLogsProvider(
                 throw new InvalidDataException(
                     $"Loki response exceeded the {limits.Value.MaxResponseBytes}-byte provider limit.");
 
-            var patterns = Parse(payload, limit);
+            var patterns = Parse(payload, limit, errorsOnly);
             var elapsed = Stopwatch.GetElapsedTime(started);
             Record(elapsed, "available", patterns.Count);
             var observedAt = patterns.Count == 0
@@ -154,7 +157,7 @@ public sealed partial class LokiLogsProvider(
                "&direction=backward";
     }
 
-    private static IReadOnlyList<LogPattern> Parse(byte[] payload, int limit)
+    private static IReadOnlyList<LogPattern> Parse(byte[] payload, int limit, bool errorsOnly)
     {
         using var document = JsonDocument.Parse(payload);
         if (!document.RootElement.TryGetProperty("status", out var status) ||
@@ -186,6 +189,9 @@ public sealed partial class LokiLogsProvider(
                 if (StackFrameRegex().IsMatch(raw))
                     continue;
                 var parsed = ParseLine(raw);
+                // The text filter also finds "error" inside an informational line.
+                if (errorsOnly && QuietLevels.Contains(parsed.Level))
+                    continue;
                 var fingerprint = Fingerprint(parsed.Message);
                 if (!groups.TryGetValue(fingerprint, out var group))
                 {
@@ -209,6 +215,9 @@ public sealed partial class LokiLogsProvider(
             .ToArray();
     }
 
+    private static readonly HashSet<string> QuietLevels = new(StringComparer.Ordinal)
+        { "trace", "debug", "verbose", "info", "information", "notice" };
+
     private static ParsedLog ParseLine(string raw)
     {
         var message = raw;
@@ -219,15 +228,20 @@ public sealed partial class LokiLogsProvider(
             using var document = JsonDocument.Parse(raw);
             var root = document.RootElement;
             message = GetString(root, "message", "Message", "msg", "@m") ?? raw;
-            level = GetString(root, "level", "Level", "log.level", "severityText");
+            level = GetString(root, "level", "log.level", "LogLevel", "severity", "severityText", "levelname") ??
+                    (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("log", out var log)
+                        ? GetString(log, "level")
+                        : null);
             traceId = GetString(root, "traceId", "TraceId", "trace_id", "trace.id");
         }
         catch (JsonException)
         {
-            traceId = TraceIdInTextRegex().Match(raw) is { Success: true } match
-                ? match.Groups[1].Value
-                : null;
+            // Plain text line.
         }
+        // Also covers JSON that nests it, as the scopes of the .NET console logger do.
+        traceId ??= TraceIdInTextRegex().Match(raw) is { Success: true } match
+            ? match.Groups[1].Value
+            : null;
 
         var redacted = SensitiveDataRedactor.Redact(message, SensitiveFields);
         level ??= InferLevel(message);

@@ -44,6 +44,11 @@ public record DiscoveredApplication
     public string? KubernetesServiceName { get; init; }
     /// <summary>Raw service name as reported by Jaeger (case-sensitive), e.g. "CatalogAPI".</summary>
     public string? OtelServiceName { get; init; }
+    /// <summary>
+    /// Namespace that separates this application's traces; set only when applications
+    /// of several namespaces report the same OTel service name.
+    /// </summary>
+    public string? OtelNamespace { get; init; }
     /// <summary>Resolved base URL; null for OTel-only applications.</summary>
     public string? BaseUrl { get; init; }
     public IReadOnlyDictionary<string, string> Selector { get; init; } = new Dictionary<string, string>();
@@ -58,6 +63,7 @@ public record DiscoveredApplication
     public string? Owner { get; init; }
     public string? Team { get; init; }
     public string? Description { get; init; }
+    /// <summary>Value of the mcp-apis/metrics-id annotation; null means "any of the application's names".</summary>
     public string? MetricsId { get; init; }
     public IReadOnlyList<string> DeclaredDependencies { get; init; } = [];
     public SignalCoverage Coverage { get; init; } = new(

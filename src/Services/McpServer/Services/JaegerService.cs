@@ -55,16 +55,35 @@ public class JaegerService : IJaegerCollector
         return response;
     }
 
+    // Kubernetes detectors write the second attribute; many setups only have one.
+    private static readonly string[] NamespaceAttributes = ["service.namespace", "k8s.namespace.name"];
+
     public async Task<List<TraceSpan>> GetTraceSpansAsync(
         string service,
         string? operation = null,
         int limit = 5,
         DateTimeOffset? start = null,
         DateTimeOffset? end = null,
+        string? namespaceName = null,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetFromJsonAsync<JsonElement>(
-            BuildTraceUrl(service, operation, limit, start, end), cancellationToken);
+        var url = BuildTraceUrl(service, operation, limit, start, end);
+        if (namespaceName is null)
+            return await ReadSpansAsync(url, cancellationToken);
+
+        foreach (var attribute in NamespaceAttributes)
+        {
+            var tags = JsonSerializer.Serialize(new Dictionary<string, string> { [attribute] = namespaceName });
+            var found = await ReadSpansAsync($"{url}&tags={Uri.EscapeDataString(tags)}", cancellationToken);
+            if (found.Count > 0)
+                return found;
+        }
+        return [];
+    }
+
+    private async Task<List<TraceSpan>> ReadSpansAsync(string url, CancellationToken cancellationToken)
+    {
+        var response = await _http.GetFromJsonAsync<JsonElement>(url, cancellationToken);
         var spans = new List<TraceSpan>();
 
         foreach (var trace in Data(response))
@@ -107,6 +126,9 @@ public class JaegerService : IJaegerCollector
                              parsedTags.GetValueOrDefault("status.code") ??
                              (parsedTags.GetValueOrDefault("error") == "true" ? "ERROR" : "UNSET");
 
+                var process = trace.GetProperty("processes")
+                    .GetProperty(span.GetProperty("processID").GetString()!);
+
                 spans.Add(new TraceSpan
                 {
                     TraceId = trace.GetProperty("traceID").GetString()!,
@@ -118,9 +140,8 @@ public class JaegerService : IJaegerCollector
                         : DateTimeOffset.UnixEpoch,
                     ParentSpanId = parentSpanId,
                     Status = status,
-                    ServiceName = span.GetProperty("processID").GetString() is string pid
-                        ? trace.GetProperty("processes").GetProperty(pid).GetProperty("serviceName").GetString()!
-                        : "unknown",
+                    ServiceName = process.GetProperty("serviceName").GetString()!,
+                    Namespace = ReadNamespace(process),
                     Tags = parsedTags,
                     Events = events
                 });
@@ -128,6 +149,18 @@ public class JaegerService : IJaegerCollector
         }
 
         return spans;
+    }
+
+    private static string? ReadNamespace(JsonElement process)
+    {
+        if (!process.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Array)
+            return null;
+        return NamespaceAttributes
+            .Select(attribute => tags.EnumerateArray()
+                .Where(tag => tag.GetProperty("key").GetString() == attribute)
+                .Select(tag => tag.GetProperty("value").ToString())
+                .FirstOrDefault())
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
     }
 
     // Jaeger answers "data": null, not [], until it has received the first span.
@@ -169,6 +202,7 @@ public class TraceSpan
     public string? ParentSpanId { get; set; }
     public string Status { get; set; } = "UNSET";
     public string ServiceName { get; set; } = "";
+    public string? Namespace { get; set; }
     public Dictionary<string, string> Tags { get; set; } = new();
     public List<string> Events { get; set; } = [];
 }

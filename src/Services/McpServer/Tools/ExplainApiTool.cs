@@ -27,18 +27,18 @@ public class ExplainApiTool
         if (catalog.TryGet(serviceName, out var app))
             jaegerServiceName = app.OtelServiceName;
 
-        if (jaegerServiceName is null)
-        {
-            var services = await jaeger.GetServicesAsync();
-            jaegerServiceName = services.FirstOrDefault(s =>
-                s.Equals(serviceName, StringComparison.OrdinalIgnoreCase)) ?? serviceName;
-        }
-
         List<object>? recentTraces = null;
         try
         {
+            if (jaegerServiceName is null)
+            {
+                var services = await jaeger.GetServicesAsync();
+                jaegerServiceName = services.FirstOrDefault(s =>
+                    s.Equals(serviceName, StringComparison.OrdinalIgnoreCase)) ?? serviceName;
+            }
+
             recentTraces = (await TraceSelection.FindRecentAsync(
-                    jaeger, jaegerServiceName, TraceSelection.SearchDepth))
+                    jaeger, jaegerServiceName, TraceSelection.SearchDepth, app?.OtelNamespace))
                 .GroupBy(s => s.OperationName)
                 .Select(g => (object)new
                 {

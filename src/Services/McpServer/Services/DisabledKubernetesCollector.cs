@@ -32,6 +32,7 @@ public class DisabledKubernetesCollector : IKubernetesCollector
     public Task<HealthStatus> GetHealthAsync(
         string appName,
         string? namespaceName = null,
+        IReadOnlyDictionary<string, string>? selector = null,
         CancellationToken cancellationToken = default) => Unavailable<HealthStatus>();
 
     public Task<WorkloadDetail?> GetWorkloadAsync(

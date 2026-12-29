@@ -65,7 +65,9 @@ if (clusterAccess.Scope == ClusterAccessScope.None)
     builder.Services.AddSingleton<IKubernetesCollector, DisabledKubernetesCollector>();
 else
     builder.Services.AddSingleton<IKubernetesCollector>(new KubernetesService(
-        k8sNamespace, builder.Configuration["Discovery:StateNamespace"]));
+        k8sNamespace,
+        builder.Configuration["Discovery:StateNamespace"],
+        builder.Configuration.GetSection("Security:AllowedNamespaces").Get<string[]>()));
 
 // Application catalog: live inventory of everything discovered in the cluster.
 // The legacy registry is a read-only view of it filtered by enabled + validated,

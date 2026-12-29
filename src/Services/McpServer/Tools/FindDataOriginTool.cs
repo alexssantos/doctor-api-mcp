@@ -41,7 +41,7 @@ public class FindDataOriginTool
 
         // Get traces for this route
         var allRelatedSpans = await TraceSelection.FindForRouteAsync(
-            jaeger, jaegerServiceName, route, maxTraces: 3);
+            jaeger, jaegerServiceName, route, maxTraces: 3, app?.OtelNamespace);
 
         // Build data flow
         var dataFlow = allRelatedSpans
@@ -52,6 +52,7 @@ public class FindDataOriginTool
                 chain = OrderCausally(g).Select(s => new
                 {
                     s.ServiceName,
+                    s.Namespace,
                     s.OperationName,
                     s.SpanId,
                     s.ParentSpanId,
@@ -67,9 +68,10 @@ public class FindDataOriginTool
             });
 
         // Get pod info for context
-        var pods = await k8s.ListPodsAsync();
-        var relevantPods = pods.Where(p =>
-            p.App.Equals(serviceName, StringComparison.OrdinalIgnoreCase)).ToList();
+        var relevantPods = (await k8s.GetHealthAsync(
+            app?.DeploymentName ?? app?.KubernetesServiceName ?? serviceName,
+            app?.Namespace,
+            app?.Selector)).Pods;
 
         var result = new
         {
@@ -80,7 +82,7 @@ public class FindDataOriginTool
             note = allRelatedSpans.Count == 0
                 ? $"No recent trace of '{route}' was found, so its data origin is unknown."
                 : null,
-            runningPods = relevantPods.Select(p => new { p.Name, p.Status, p.Ready })
+            runningPods = relevantPods.Select(p => new { p.Name, Status = p.Phase, p.Ready })
         };
 
         return JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });

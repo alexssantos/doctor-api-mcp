@@ -9,7 +9,7 @@ namespace McpApis.McpServer.Tools;
 [McpServerToolType]
 public class ListServicesTool
 {
-    [McpServerTool(Name = "list_services"), Description("Lists all Kubernetes services, pods, and deployments in the mcp-apis namespace with their status.")]
+    [McpServerTool(Name = "list_services"), Description("Lists all Kubernetes services, pods, and deployments in the observed namespaces with their status.")]
     public static async Task<string> Execute(
         IKubernetesCollector k8s,
         IOpenApiCollector openApi,
@@ -30,13 +30,15 @@ public class ListServicesTool
 
         var result = new
         {
-            services = services.Where(s => catalog.IsEnabled(s.Name)),
-            deployments = deployments.Where(d => catalog.IsEnabled(d.Name)),
-            pods = pods.Where(p => catalog.IsEnabled(p.App)),
+            services = services.Where(s => IsEnabled(s.Namespace, s.Name)),
+            deployments = deployments.Where(d => IsEnabled(d.Namespace, d.Name)),
+            pods = pods.Where(p => IsEnabled(p.Namespace, p.App)),
             apiServices,
             disabledApplications = disabled
         };
 
         return JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });
+
+        bool IsEnabled(string ns, string name) => catalog.IsEnabled($"{ns}/{name}");
     }
 }
